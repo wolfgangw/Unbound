@@ -62,7 +62,8 @@ settings and layouts.
 Unbound supports Windows 10/11 (x64) and macOS. The universal Mac app includes Apple
 Silicon and Intel code. No Linux port yet.
 
-Tested with DaVinci Resolve versions from 20.3.1 through 21.2 (Free and Studio editions).
+Tested with DaVinci Resolve versions from 20.3.1 through 21.2 (Studio editions).
+Last known working Free edition is 21.1.1 Build 10.
 Unbound's integration has remained compatible across those versions.
 
 ## Is it safe to install Unbound?
@@ -99,3 +100,7 @@ unrelated weird stuff. My name is on it. I stand behind it and I will take care 
 
 And I just love this testimonial:
 > [Wow, this is not a thing I thought I wanted, but it's SO well executed and after using it a little I am really into it.](https://forum.blackmagicdesign.com/viewtopic.php?p=1240136#p1240136)
+
+## Disclaimer
+
+Unbound is an independent, unofficial open-source project and is not affiliated with, endorsed by, or sponsored by Blackmagic Design Pty. Ltd. DaVinci Resolve is a trademark of Blackmagic Design Pty. Ltd.
