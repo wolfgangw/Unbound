@@ -18,7 +18,7 @@
 #include "sidebarfloatsession.h"
 #include "panedecoration.h"
 #include "editviewers.h"
-#include "editscopes.h"
+#include "pagescopes.h"
 #include "colortoolselection.h"
 #include "primariespickeractivation.h"
 #include "pagelayoutmenu.h"
@@ -55,7 +55,7 @@ public:
         m_mainPlacement.error = [this](const QString &message) { settingsError(message); };
         m_names = Catalogue::sidebarNames();
         m_pageTransition.hasFloating=[this](const QString &page) {
-            if(page=="WStackPage_Conform" && m_editScopes && m_editScopes->active())return true;
+            if(auto scopes=m_scopes.value(page); scopes && scopes->active())return true;
             if(page=="WStackPage_Conform" && m_viewers && m_viewers->hasFloating())return true;
             for(auto it=m_sessions.cbegin();it!=m_sessions.cend();++it)
                 if(Unbound::PaneSettings::pageForPane(settingsKey(it.key()))==page && it.value()->active())return true;
@@ -84,7 +84,7 @@ public:
         delete m_layoutMenu.data();
         delete m_colorTray.data();
         delete m_colorTools.data();
-        delete m_editScopes.data();
+        qDeleteAll(m_scopes);
         delete m_viewers.data();
         m_mainPlacement.flush();
         m_mainPlacement.error = {};
@@ -235,7 +235,7 @@ private:
         m_lastSettingsError.clear();
         m_mainPlacement.refresh(); m_mainPlacement.flush();
         if(page=="WStackPage_Conform" && m_viewers) m_viewers->flushGeometry();
-        if(page=="WStackPage_Conform" && m_editScopes)m_editScopes->flushGeometry();
+        if(auto scopes=m_scopes.value(page))scopes->flushGeometry();
         for(auto it=m_names.cbegin();it!=m_names.cend();++it) {
             const auto key=settingsKey(it.key());
             if(Unbound::PaneSettings::pageForPane(key)!=page) continue;
@@ -250,8 +250,11 @@ private:
         }
         return m_lastSettingsError;
     }
-    QWidget *floatingHost(const QString &name) const {
-        if(name==Unbound::EditScopes::key() && m_editScopes)return m_editScopes->host();
+    QWidget *floatingHost(const QString &page,const QString &name) const {
+        if(name==Unbound::PageScopes::nativeName()) {
+            auto scopes=m_scopes.value(page);
+            return scopes ? scopes->host() : nullptr;
+        }
         if(auto session=m_sessions.value(name)) return session->floatingWindow();
         for(auto window:QApplication::topLevelWidgets())
             if(window->property("unboundFloatingWindow").toBool()
@@ -264,7 +267,7 @@ private:
         delete m_layoutMenu.data();
         auto menu=new Unbound::PageLayoutMenu(m_settings,page,m_window,[this,page] {
             if(currentPage()!=page) return false;
-            if(page=="WStackPage_Conform" && m_editScopes && m_editScopes->host())return true;
+            if(auto scopes=m_scopes.value(page); scopes && scopes->host())return true;
             if(page=="WStackPage_Conform" && m_viewers && m_viewers->hasFloating()) return true;
             for(auto it=m_sessions.cbegin();it!=m_sessions.cend();++it)
                 if(Unbound::PaneSettings::pageForPane(settingsKey(it.key()))==page && it.value()->active()) return true;
@@ -284,12 +287,12 @@ private:
         };
         menu->rename=[this,page](const QString &id,const QString &name) { return m_commandGate.run(m_window,[&] {return m_settings.renameLayout(page,id,name);}); };
         menu->dockAll=[this,page] { return m_commandGate.run(m_window,[&] {return dockAll(page);}); };
-        if(const auto pane=Unbound::PaneCatalogue::find(name)) {
+        if(const auto pane=Catalogue::find(name,page)) {
             const auto key=pane->settingsKey();
-            menu->setPaneContext(key,[this,name] { return floatingHost(name)!=nullptr; });
-            menu->setKeepAtop=[this,name,key](bool value) {
+            menu->setPaneContext(key,[this,page,name] { return floatingHost(page,name)!=nullptr; });
+            menu->setKeepAtop=[this,page,name,key](bool value) {
                 if(m_commandGate.busy())return QStringLiteral("A layout change is still in progress. Please try again.");
-                auto host=floatingHost(name);
+                auto host=floatingHost(page,name);
                 if(!host) return QStringLiteral("Undock this pane before changing its stacking preference.");
                 const auto error=m_settings.saveKeepAtop(key,value);
                 if(error.isEmpty()) {
@@ -328,14 +331,15 @@ private:
             }
         }
         normalColorLayout(page,{});
-        if(page=="WStackPage_Conform") {
-            if(m_editScopes) m_editScopes->close();
-            if(!m_editScopes || !m_editScopes->host()) {
-                const auto error=m_settings.saveFloating(Unbound::EditScopes::key(),false);
+        if(const auto pane=Catalogue::find(Unbound::PageScopes::nativeName(),page)) {
+            auto scopes=m_scopes.value(page);
+            if(scopes) scopes->close();
+            if(!scopes || !scopes->host()) {
+                const auto error=m_settings.saveFloating(pane->settingsKey(),false);
                 if(!error.isEmpty()) { scheduleDiscovery(); return error; }
             }
-            if(m_viewers) m_viewers->prepareLayout({});
         }
+        if(page=="WStackPage_Conform" && m_viewers) m_viewers->prepareLayout({});
         // Clear retained startup intent too: a not-yet-created native pane or
         // Source viewer must not float later after the user chose Dock all.
         for(auto it=m_names.cbegin();it!=m_names.cend();++it) {
@@ -414,7 +418,7 @@ private:
             }
         }
         if(page=="WStackPage_Conform" && m_viewers) m_viewers->prepareLayout(panes);
-        if(page=="WStackPage_Conform" && m_editScopes)m_editScopes->prepareLayout(panes);
+        if(auto scopes=m_scopes.value(page))scopes->prepareLayout(panes);
         const auto error=m_settings.activateLayout(page,layoutId);
         if(!error.isEmpty()) {
             if(page=="WStackPage_Color") if(auto clips=m_sessions.value("m_pLightBox")) clips->suspendClipsMode(false);
@@ -437,7 +441,7 @@ private:
         }
         m_mainPlacement.reloadCurrent();
         if(page=="WStackPage_Conform" && m_viewers) m_viewers->restoreLayout();
-        if(page=="WStackPage_Conform" && m_editScopes)m_editScopes->restoreLayout();
+        if(auto scopes=m_scopes.value(page))scopes->restoreLayout();
         scheduleDiscovery();
         transition.complete();
         playbackRecall.complete();
@@ -526,6 +530,14 @@ private:
         if(name=="frameEditPageVideoPlayers") m_editPlayers=widget;
         if (!Catalogue::pageForRoot(name).isEmpty() && !m_pages.contains(widget)) {
             m_pages.insert(widget);
+            if(const auto pane=Catalogue::find(Unbound::PageScopes::nativeName(),name)) {
+                auto scopes=new Unbound::PageScopes(m_window,widget,m_settings,*pane);
+                m_scopes.insert(name,scopes);
+                scopes->report=[this](const QString &message){settingsError(message);};
+                scopes->contextMenu=[this,name](QWidget *button,const QPoint &position) {
+                    openLayouts(name,button,position,Unbound::PageScopes::nativeName());
+                };
+            }
             connect(widget,&QObject::destroyed,this,[this,widget] { m_pages.remove(widget); });
         }
         if (m_names.contains(name) && panePage(widget)) {
@@ -925,14 +937,7 @@ private:
                 return m_colorTray ? m_colorTray->displayedSelector(name) : name;
             };
         }
-        if(!m_editScopes && m_window)if(auto page=m_window->findChild<QWidget *>("WStackPage_Conform")) {
-            m_editScopes=new Unbound::EditScopes(m_window,page,m_settings,this);
-            m_editScopes->report=[this](const QString &message){settingsError(message);};
-            m_editScopes->contextMenu=[this](QWidget *button,const QPoint &position) {
-                openLayouts("WStackPage_Conform",button,position,Unbound::EditScopes::key());
-            };
-        }
-        if(m_editScopes)m_editScopes->refresh();
+        if(auto scopes=m_scopes.value(currentPage())) scopes->refresh();
         if (!m_viewers && m_window) {
             auto page=m_window->findChild<QWidget *>("WStackPage_Conform");
             auto players=page && page->isVisible() ? m_editPlayers.data() : nullptr;
@@ -997,7 +1002,7 @@ private:
     Unbound::LayoutRestorePolicy::PlaybackHold m_colorPlayback;
     QPointer<QWidget> m_window;
     QPointer<EditViewers> m_viewers;
-    QPointer<Unbound::EditScopes> m_editScopes;
+    QMap<QString,QPointer<Unbound::PageScopes>> m_scopes;
     QPointer<Unbound::ColorToolTray> m_colorTray;
     QPointer<Unbound::ColorToolSelection> m_colorTools;
     QPointer<QWidget> m_editPlayers;

@@ -11,43 +11,27 @@
 #include "nativemenutracking.h"
 
 namespace Unbound {
-// Edit has no ordinary single-screen dock slot for Scopes. Native visibility
+// Media and Edit open Scopes through Workspace > Video Scopes. Native visibility
 // commands open directly into this host; returning/closing means native Close.
 // The content lease releases synchronously on departure, before Color acquires
 // the same renderer. Floating intent and host geometry remain page-local.
-class EditScopes final : public QObject {
-    // Discovery is application-wide, but page/host lifecycle must run only as
-    // object filters, after the page transition's application-level capture.
-    class NativeWindowObserver final : public QObject {
-        EditScopes *scopes;
-    public:
-        explicit NativeWindowObserver(EditScopes *owner):QObject(owner),scopes(owner) {
-            qApp->installEventFilter(this);
-        }
-        ~NativeWindowObserver() override {if(qApp)qApp->removeEventFilter(this);}
-        bool eventFilter(QObject *object,QEvent *event) override {
-            if(!scopes->m_stopping && !scopes->m_mutating
-                && (event->type()==QEvent::Show || event->type()==QEvent::ParentChange)
-                && object->objectName()==key() && scopes->onPage())scopes->queue();
-            return false;
-        }
-    };
+class PageScopes final : public QObject {
 public:
-    static QString key() {return QStringLiteral("UiWaveformWindow");}
+    static QString nativeName() {return QStringLiteral("UiWaveformWindow");}
     std::function<void(QWidget *,const QPoint &)> contextMenu;
     std::function<void(const QString &)> report;
-    EditScopes(QWidget *main,QWidget *page,PaneSettings &settings,QObject *owner)
-        : QObject(owner),m_main(main),m_page(page),m_settings(settings),m_content(this) {
-        setObjectName("UnboundEditScopes");
-        m_enabled=settings.floating(key());
+    PageScopes(QWidget *main,QWidget *page,PaneSettings &settings,const PaneCatalogue::PaneDescriptor &descriptor)
+        : QObject(page),m_main(main),m_page(page),m_settings(settings),m_descriptor(descriptor),m_key(descriptor.settingsKey()),m_content(this) {
+        setObjectName("UnboundPageScopes");
+        m_enabled=settings.floating(m_key);
         page->installEventFilter(this);
-        new NativeWindowObserver(this);
+        // Controller discovery observes the shared native shell once for all pages.
         m_save.setSingleShot(true);m_save.setInterval(750);
         connect(&m_save,&QTimer::timeout,this,[this] {flushGeometry();});
         m_content.dockRequested=[this] {close();};
         refresh();
     }
-    ~EditScopes() override {
+    ~PageScopes() override {
         m_stopping=true;flushGeometry();
         const bool released=release();
         if(m_page)m_page->removeEventFilter(this);
@@ -67,7 +51,7 @@ public:
         m_save.stop();
         if(m_host && !m_host->isMinimized()) {
             if(m_host->interactiveDragActive()){m_save.start();return;}
-            check(m_settings.save(key(),m_host->saveGeometry()));
+            check(m_settings.save(m_key,m_host->saveGeometry()));
         }
     }
     void close() {
@@ -75,41 +59,39 @@ public:
         m_activateRequested=false;
         flushGeometry();
         if(!release())return;
-        m_enabled=false;check(m_settings.saveFloating(key(),false));
+        m_enabled=false;check(m_settings.saveFloating(m_key,false));
         if(m_host){m_host->hide();m_host->deleteLater();m_host=nullptr;m_mainGeometry=nullptr;}
     }
     void prepareLayout(const QJsonObject &panes) {
-        if(!panes.value(key()).toObject().value("floating").toBool())close();
+        if(!panes.value(m_descriptor.objectName).toObject().value("floating").toBool())close();
     }
     void restoreLayout() {
         m_activateRequested=false;
-        m_save.stop();m_enabled=m_settings.floating(key());
+        m_save.stop();m_enabled=m_settings.floating(m_key);
         if(m_host) {
-            m_host->setProperty("unboundKeepAtop",m_settings.keepAtop(key()));
-            applyGeometry(m_settings.geometry(key()));
+            m_host->setProperty("unboundKeepAtop",m_settings.keepAtop(m_key));
+            applyGeometry(m_settings.geometry(m_key));
         }
         queue();
     }
     void refresh() {
         if(!m_main || !m_page || m_stopping)return;
-        const auto descriptor=PaneCatalogue::find(key());
-        if(!descriptor)return;
-        auto action=m_main->findChild<QAction *>(descriptor->nativeVisibilityAction);
+        auto action=m_main->findChild<QAction *>(m_descriptor.nativeVisibilityAction);
         if(action && action!=m_action) {
             disconnect(m_actionConnection);m_action=action;
             m_actionConnection=connect(action,&QAction::triggered,this,[this](bool on) {
                 if(m_mutating || !onPage())return;
                 if(!on){close();return;}
                 m_activateRequested=true;
-                m_enabled=true;check(m_settings.saveFloating(key(),true));queue();
+                m_enabled=true;check(m_settings.saveFloating(m_key,true));queue();
             });
         }
         if(!onPage() || m_mutating || QApplication::activeModalWidget())return;
-        auto dialog=m_main->findChild<QWidget *>(key());
+        auto dialog=m_main->findChild<QWidget *>(m_descriptor.objectName);
         // Startup/native 1/2/4-up commands can show the window without emitting
         // the On action. Adopt a genuinely visible native window on this page.
         if(dialog && dialog->isWindow() && dialog->isVisible()) {
-            m_enabled=true;check(m_settings.saveFloating(key(),true));
+            m_enabled=true;check(m_settings.saveFloating(m_key,true));
         }
         if(m_enabled && !m_embedded)queue();
     }
@@ -144,13 +126,13 @@ private:
             m_queued=false;m_work.clear();
             const bool activate=m_activateRequested;m_activateRequested=false;
             if(!onPage() || m_mutating || m_stopping || QApplication::activeModalWidget())return;
-            auto dialog=m_main->findChild<QWidget *>(key());
+            auto dialog=m_main->findChild<QWidget *>(m_descriptor.objectName);
             if(!m_enabled && dialog && dialog->isWindow() && dialog->isVisible()) {
-                m_enabled=true;check(m_settings.saveFloating(key(),true));
+                m_enabled=true;check(m_settings.saveFloating(m_key,true));
             }
             if(m_enabled && !m_embedded)open();
             else if(m_enabled && m_embedded && m_host && !m_host->isVisible()) {
-                m_host->show();applyGeometry(m_settings.geometry(key()));
+                m_host->show();applyGeometry(m_settings.geometry(m_key));
             }
             // Explicit Workspace opening has the same activation semantics as
             // manual undocking. Native initialization during recall stays passive.
@@ -173,14 +155,14 @@ private:
     }
     void open() {
         QScopedValueRollback<bool> changing(m_mutating,true);
-        auto dialog=m_main->findChild<QWidget *>(key());
+        auto dialog=m_main->findChild<QWidget *>(m_descriptor.objectName);
         if(dialog && !dialog->isWindow())return; // Another page owns the renderer.
         if(!dialog || !dialog->isVisible()) {
             if(!m_action || !m_action->isEnabled())return;
             // Trigger only when native Scopes is actually closed; keep its own
             // renderer initialization and command routing intact.
             m_action->trigger();
-            dialog=m_main->findChild<QWidget *>(key());
+            dialog=m_main->findChild<QWidget *>(m_descriptor.objectName);
         }
         if(!dialog || !dialog->isVisible() || !dialog->isWindow())return;
         auto anchor=dialog->findChild<QWidget *>("btnWaveformViewerOptions");
@@ -190,7 +172,7 @@ private:
         const bool created=!m_host;
         if(created) {
             m_host=new PaneFloatingWindow;
-            m_host->setObjectName("unboundFloating_"+key());m_host->setWindowTitle("Scopes");
+            m_host->setObjectName("unboundFloating_"+m_key);m_host->setWindowTitle("Scopes");
             m_host->setProperty("unboundPage",m_page->objectName());
             m_host->setAttribute(Qt::WA_ShowWithoutActivating);
             inheritPaneTaskbarIdentity(m_host,m_main);
@@ -204,7 +186,7 @@ private:
         m_embedded=true;
         m_expand=new ColorExpandGuard(m_host,this);
         m_button=new UndockButton(anchor->parentWidget());
-        m_button->setObjectName("resolvePaneUndockButton");m_button->setProperty("unboundPaneName",key());
+        m_button->setObjectName("resolvePaneUndockButton");m_button->setProperty("unboundPaneName",m_key);
         m_button->setIcon(QIcon(new UndockIconEngine));m_button->setIconSize(QSize(20,20));
         m_button->setFixedSize(20,20);m_button->setCheckable(true);m_button->setFocusPolicy(Qt::NoFocus);
         m_button->setFloatingState(true);m_button->setToolTip("Click to close; drag to move");m_button->setAccessibleName("Close Scopes");
@@ -212,9 +194,9 @@ private:
         connect(m_button,&QToolButton::clicked,this,[this]{close();});
         row->insertWidget(row->indexOf(anchor),m_button,0,Qt::AlignVCenter);m_button->show();
         m_drag=new PaneHeaderDrag(title,this);
-        m_host->setProperty("unboundKeepAtop",m_settings.keepAtop(key()));
+        m_host->setProperty("unboundKeepAtop",m_settings.keepAtop(m_key));
         applyPaneDarkCaption(m_host,m_main);
-        const auto geometry=m_settings.geometry(key());
+        const auto geometry=m_settings.geometry(m_key);
         if(geometry.isEmpty())centerNewPane(m_host,panePlacementWorkArea(m_page));
         else applyGeometry(geometry);
         m_host->show();
@@ -237,6 +219,8 @@ private:
     }
     QPointer<QWidget> m_main,m_page;
     PaneSettings &m_settings;
+    const PaneCatalogue::PaneDescriptor &m_descriptor;
+    const QString m_key;
     NativeScopesContent m_content;
     QPointer<QAction> m_action;
     QMetaObject::Connection m_actionConnection;

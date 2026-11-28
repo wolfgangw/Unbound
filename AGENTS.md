@@ -35,7 +35,7 @@ Intel Mac operation remains unvalidated and is offered for community testing.
 
 | Page | Supported content |
 | --- | --- |
-| Media | Media Storage, Media Pool, Inspector and Metadata |
+| Media | Media Storage, Media Pool, Inspector, Metadata and floating Video Scopes |
 | Edit | Media Pool, Effects, Sound Library, Keyframe Editor, Edit Index, Inspector, Metadata, Mixer, Source and Program viewers, floating Video Scopes |
 | Color | Nodes, Gallery, LUTs, Media Pool, Effects, Timeline, Clips, Viewer and lower Color controls |
 | Fairlight | Media Pool, Effects, Index, Groups, Sound Library, ADR, Mixer, Metadata and Inspector. Meters are excluded. |
@@ -215,14 +215,14 @@ Preserve already-disabled updates and keep floating viewers painting. Restore
 native regions on docking, including after Cinema Viewer exit. Leave the native
 video/audio divider ratio alone.
 
-### Shared native Scopes on Edit and Color
+### Shared native Scopes on Media, Edit and Color
 
 Resolve registers one floating `UiWaveformWindow`. `NativeScopesContent` borrows
 that QWidget exclusively and preserves registration for independent updates.
 Scope types, count and settings are global. Visibility, geometry and layout
 membership belong to each page.
 
-- **Edit.** [Edit Scopes](src/core/editscopes.h) adopts the Workspace > Video
+- **Media and Edit.** [Page Scopes](src/core/pagescopes.h) adopts the Workspace > Video
   Scopes window directly. Explicit On brings it forward. Startup, recall and
   page return are nonactivating. Close, docking, Workspace Off and Dock all
   close it. Older layouts without Scopes recall it closed.

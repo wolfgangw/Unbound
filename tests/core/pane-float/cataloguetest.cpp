@@ -12,8 +12,13 @@ void testPaneCatalogue() {
     QSet<QString> names,keys,toggles;
     for(const auto &pane:PaneCatalogue::panes()) {
         const auto &page=PaneCatalogue::page(pane.page);
-        require(!names.contains(pane.objectName) && !keys.contains(pane.settingsKey()),"Duplicate pane identity in catalogue");
-        names.insert(pane.objectName); keys.insert(pane.settingsKey());
+        if(pane.kind!=PaneCatalogue::Kind::NativeWindow) {
+            require(!names.contains(pane.objectName),"Duplicate pane discovery name");
+            names.insert(pane.objectName);
+        }
+        require(PaneCatalogue::find(pane.objectName,page.objectName)==&pane && !keys.contains(pane.settingsKey()),
+            "Ambiguous page or settings identity in catalogue");
+        keys.insert(pane.settingsKey());
         require(page.supported && !pane.label.isEmpty(),"Pane registered without supported page or label");
         require(PaneCatalogue::pageForRoot(page.paneRoot)==page.objectName,"Pane discovery root belongs to another page");
         require(PaneSettings::pageForPane(pane.settingsKey())==page.objectName,"Pane is not persisted on its discovery page");

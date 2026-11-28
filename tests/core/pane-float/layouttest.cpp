@@ -258,7 +258,7 @@ void testPaneCatalogue();
 void testColorClips();
 void testColorViewer();
 void testColorControls();
-void testEditScopes();
+void testPageScopes();
 void testColorToolSelection();
 void testColorToolActivation();
 void testColorClipsStartup();
@@ -287,7 +287,7 @@ int main(int argc,char **argv) {
     if(app.arguments().contains("--page-focus-only")) { testPageFocus(); return 0; }
     if(app.arguments().contains("--color-tool-selection-only")) { testColorToolSelection(); return 0; }
     if(app.arguments().contains("--color-tool-activation-only")) { testColorToolActivation(); return 0; }
-    if(app.arguments().contains("--edit-scopes-only")) { testEditScopes(); return 0; }
+    if(app.arguments().contains("--page-scopes-only") || app.arguments().contains("--edit-scopes-only")) { testPageScopes(); return 0; }
     if(app.arguments().contains("--transition-only")) { testLayoutTransition(); testColorPlaybackPause(); return 0; }
     if(app.arguments().contains("--color-clips-startup")) { testColorClipsStartup(); return 0; }
     if(app.arguments().contains("--index-header-drag")) { testIndexHeaderDrag(); return 0; }
@@ -299,10 +299,13 @@ int main(int argc,char **argv) {
         testLayoutReadiness();
         testLayoutTransition();testColorPlaybackPause();
         testHostLifecycle();
-        LayoutTest::nativePlacementEdges(); testPaneCatalogue(); testColorViewer(); testColorControls(); testEditScopes(); testColorToolSelection(); testColorToolActivation(); testColorClips(); storage(); layoutIdentity();
+        const bool splitComponents=app.arguments().contains("--core-components-only");
+        LayoutTest::nativePlacementEdges(); testPaneCatalogue(); testColorViewer(); testColorControls();
+        if(!splitComponents)testPageScopes();
+        testColorToolSelection(); testColorToolActivation(); testColorClips(); storage(); layoutIdentity();
         testPageFocus();
         testDockingGuard();
-        if(app.arguments().contains("--components-without-window-group")) return 0;
+        if(splitComponents || app.arguments().contains("--components-without-window-group")) return 0;
         testWindowGroup();
         if(app.arguments().contains("--components-only")) return 0;
     }
@@ -334,6 +337,7 @@ int main(int argc,char **argv) {
     auto viewerActionRow=new QHBoxLayout(viewerActions);
     auto viewerOptions=new QToolButton; viewerOptions->setObjectName("btnOptions"); viewerActionRow->addWidget(viewerOptions);
     viewerColumn->addWidget(new QLabel("Viewer surface"));
+    auto media=new QWidget(stack); media->setObjectName("WStackPage_Browse"); stack->addWidget(media);
     auto audio=new QWidget(stack); audio->setObjectName("WStackPage_Audio"); stack->addWidget(audio);
     auto audioLayout=new QVBoxLayout(audio);
     const auto groups=panel(audio,audioLayout,"frameAudioPanelGroupsContainer","btnAudioPanelGroupsInSSM","frameHeaderTitle","m_BtnMenu");
@@ -362,6 +366,39 @@ int main(int argc,char **argv) {
     auto scopesPin=scopesMenu->findChild<QCheckBox *>("unboundKeepAtop");
     require(scopesPin && scopesPin->isEnabled(),"Edit Scopes lacks its stacking preference");
     click(scopesPin);require(nativeScopes.window()->property("unboundKeepAtop").toBool(),"Edit Scopes pin did not reach its host");
+    scopesMenu->dismiss();
+    auto editScopesHost=nativeScopes.window();
+    stack->setCurrentWidget(media);settle();
+    require(nativeScopes.isWindow() && !nativeScopes.isVisible(),"Edit Scopes leaked onto Media");
+    // Native scope-count commands can show the renderer without triggering Workspace On.
+    nativeScopes.show();settle();
+    auto mediaScopesHost=nativeScopes.window();
+    auto mediaButton=nativeScopes.findChild<UndockButton *>("resolvePaneUndockButton");
+    require(mediaButton && mediaScopesHost!=editScopesHost && mediaScopesHost->property("unboundPage")==media->objectName(),
+        "Visible native Media Scopes was not adopted into its own host");
+    context(mediaButton);settle();
+    scopesMenu=main.findChild<PageLayoutMenu *>("unboundLayoutMenu");
+    require(scopesMenu && scopesMenu->page()==media->objectName(),"Media Scopes opened the wrong layout menu");
+    auto mediaPin=scopesMenu->findChild<QCheckBox *>("unboundKeepAtop");
+    require(mediaPin && mediaPin->isEnabled() && !mediaPin->isChecked(),"Media inherited the Edit pin");
+    click(mediaPin);
+    require(mediaScopesHost->property("unboundKeepAtop").toBool(),"Media pin did not reach the Media host");
+    mediaScopesHost->setGeometry(170,160,540,370);settle();
+    const auto mediaGeometry=mediaScopesHost->geometry();
+    click(control(scopesMenu,"unboundLayoutSave"));settle();
+    click(control(scopesMenu,"unboundLayoutDockAll"));settle();
+    require(nativeScopes.isWindow() && !nativeScopes.isVisible(),"Media Dock all did not close native Scopes");
+    click(control(scopesMenu,"unboundLayoutRecall","Media-1"));settle();
+    require(nativeScopes.window()->property("unboundPage")==media->objectName() && nativeScopes.window()->geometry()==mediaGeometry
+        && nativeScopes.window()->property("unboundKeepAtop").toBool(),"Media layout did not restore Scopes placement and pin");
+    scopesMenu->dismiss();
+    stack->setCurrentWidget(edit);settle();
+    require(nativeScopes.window()==editScopesHost && editScopesHost->isVisible()
+        && editScopesHost->property("unboundKeepAtop").toBool(),"Media round trip changed Edit Scopes");
+    scopesButton=nativeScopes.findChild<UndockButton *>("resolvePaneUndockButton");
+    context(scopesButton);settle();
+    scopesMenu=main.findChild<PageLayoutMenu *>("unboundLayoutMenu");
+    scopesPin=scopesMenu->findChild<QCheckBox *>("unboundKeepAtop");
     click(scopesPin);click(control(scopesMenu,"unboundLayoutDockAll"));settle();
     require(nativeScopes.isWindow() && !nativeScopes.isVisible() && !scopesToggle.isChecked(),
         "Controller Dock all did not close Edit Scopes");

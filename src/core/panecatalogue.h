@@ -139,6 +139,7 @@ inline const QVector<PaneDescriptor> &panes() {
         {"frameEditPageMetadata","Metadata",Page::Edit,"Metadata","metadata",Header::Metadata,true},
         {"frameEditAudioMeter","Mixer",Page::Edit,"Mixer","mixer",Header::Mixer,true},
         {"UiWaveformWindow","Scopes",Page::Edit,"","",Header::None,false,Kind::NativeWindow,"","workspaceVideoScopesToggle"},
+        {"UiWaveformWindow","Scopes",Page::Media,"","",Header::None,false,Kind::NativeWindow,"","workspaceVideoScopesToggle"},
         {"m_pFrameNodeGraph","Nodes",Page::Color,"btnColorToggleNodeGraph","nodes",Header::Nodes,true},
         {"m_pWidgetGallery","Gallery",Page::Color,"btnColorToggleGallery","gallery",Header::Gallery,true},
         {"m_pWidgetLutBrowser","LUTs",Page::Color,"btnColorToggleLutsBrowser","luts",Header::Luts,true},
@@ -163,8 +164,9 @@ inline const QVector<PaneDescriptor> &panes() {
     return result; }();
     return entries;
 }
-inline const PaneDescriptor *find(const QString &objectName) {
-    for(const auto &entry:panes()) if(entry.objectName==objectName) return &entry;
+inline const PaneDescriptor *find(const QString &objectName,const QString &pageName={}) {
+    for(const auto &entry:panes()) if(entry.objectName==objectName
+        && (pageName.isEmpty() || page(entry.page).objectName==pageName)) return &entry;
     return nullptr;
 }
 inline const PaneDescriptor *findSettingsKey(const QString &key) {
