@@ -14,6 +14,7 @@
   },
   "text": {
     "app": "Unbound",
+    "installerAlreadyOpen": "The Unbound installer is already open.",
     "subtitle": "Undocking panels in DaVinci Resolve",
     "install": "Install",
     "update": "Update",

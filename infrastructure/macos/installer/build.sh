@@ -69,6 +69,7 @@ codesign --verify --deep --strict "$app"
 fixture=$(mktemp -d "$build/ui.XXXXXX")
 cp -R "$app" "$fixture/Unbound Installer Test.app"
 test_app="$fixture/Unbound Installer Test.app"
+plutil -replace CFBundleIdentifier -string org.unbound.installer.fixture "$test_app/Contents/Info.plist"
 xcrun clang++ -std=c++17 -fobjc-arc "${MAC_ARCH_FLAGS[@]}" -mmacosx-version-min=11.0 -framework AppKit \
     -DUNBOUND_INSTALLER_TEST -I"$root/tests/platforms/macos/installer" \
     -I"$build" \
@@ -77,6 +78,7 @@ codesign --force --sign - "$test_app"
 for architecture in "${MAC_ARCHS[@]}"; do
     if mac_test_architecture "$architecture"; then
         /usr/bin/arch "-$architecture" "$test_app/Contents/MacOS/UnboundInstaller" --smoke-test --snapshot "$build/window-$architecture.png"
+        /usr/bin/arch "-$architecture" "$test_app/Contents/MacOS/UnboundInstaller" --probe-instance
     fi
 done | tee "$destination/validation.log"
 mac_verify_architectures "$app/Contents/MacOS/UnboundInstaller"

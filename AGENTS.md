@@ -82,6 +82,8 @@ validates the host and queues `Unbound.dll` or `Unbound.dylib` attachment on
 Resolve's Qt GUI thread. Repeated startup reuses the controller. Never re-sign,
 launch or terminate Resolve during installation or install an external service.
 
+Allow one installer window per user across builds. On macOS, hold a per-user
+file lock for the GUI lifetime and recognize already-open legacy installer bundles.
 Preserve settings and layouts through install, update and removal. On Windows,
 stage on each destination volume so publication and rollback use renames even
 with redirected AppData. On macOS, hold the install lock through rollback and

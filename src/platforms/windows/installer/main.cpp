@@ -201,7 +201,7 @@ LRESULT CALLBACK windowProc(HWND window,UINT message,WPARAM w,LPARAM l) {
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show) {
     // A single installer per desktop prevents overlapping file transactions.
     auto mutex=CreateMutexW(nullptr,FALSE,L"Local\\UnboundInstaller");
-    if(!mutex || GetLastError()==ERROR_ALREADY_EXISTS) { MessageBoxW(nullptr,L"The Unbound installer is already open.",L"Unbound",MB_OK); return 1; }
+    if(!mutex || GetLastError()==ERROR_ALREADY_EXISTS) { MessageBoxW(nullptr,wide(InstallerUI::text::installerAlreadyOpen).c_str(),L"Unbound",MB_OK); return 1; }
     try {
         paths=Installation::userPaths(); payload={resource(201),resource(202),resource(203),resource(204),unboundCommandScripts()};
         INITCOMMONCONTROLSEX common{sizeof(common),ICC_STANDARD_CLASSES}; InitCommonControlsEx(&common);

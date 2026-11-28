@@ -15,6 +15,18 @@
         && exists([self.resources stringByAppendingPathComponent:@"scripts/install.sh"])
         && exists([self.resources stringByAppendingPathComponent:@"scripts/uninstall.sh"])
         && exists([self.resources stringByAppendingPathComponent:@"payload/runtime/Unbound.dylib"]);
+    NSTask *second = [[NSTask alloc] init];
+    second.executableURL = NSBundle.mainBundle.executableURL;
+    second.arguments = @[@"--probe-instance"];
+    if ([second launchAndReturnError:nil]) {
+        [second waitUntilExit];
+        valid = valid && second.terminationStatus == 2;
+    } else valid = NO;
+    [self applicationShouldHandleReopen:NSApp hasVisibleWindows:YES];
+    NSWindow *notice = self.window.attachedSheet;
+    [self applicationShouldHandleReopen:NSApp hasVisibleWindows:YES];
+    valid = valid && notice && self.window.attachedSheet == notice && self.window.sheets.count == 1;
+    if (notice) [self.window endSheet:notice];
     NSString *originalSupport = self.support;
     NSString *originalScripts = self.scripts;
     NSString *fixture = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];

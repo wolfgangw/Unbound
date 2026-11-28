@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #import <AppKit/AppKit.h>
+#include "instancelock.h"
 #include "../../../installer/presentation.h"
 
 static NSString *string(const std::string &value) { return [NSString stringWithUTF8String:value.c_str()]; }
@@ -29,6 +30,20 @@ static BOOL sameContents(NSString *installed, NSString *bundled) {
 }
 static NSString *applicationName() {
     return [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+}
+static NSAlert *alreadyOpenAlert() {
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = string(InstallerUI::text::installerAlreadyOpen);
+    [alert addButtonWithTitle:string(InstallerUI::text::ok)];
+    return alert;
+}
+static BOOL olderInstallerIsOpen(NSString *identifier) {
+    for (NSRunningApplication *other in [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier]) {
+        if (other.processIdentifier == NSProcessInfo.processInfo.processIdentifier || other.terminated) continue;
+        NSBundle *bundle = other.bundleURL ? [NSBundle bundleWithURL:other.bundleURL] : nil;
+        if (![[bundle objectForInfoDictionaryKey:@"UnboundInstallerInstanceLock"] boolValue]) return YES;
+    }
+    return NO;
 }
 #ifdef UNBOUND_INSTALLER_TEST
 static int fixtureResolveRunning = -1;
@@ -173,6 +188,15 @@ static NSTextField *label(NSString *text, NSRect frame, CGFloat size, BOOL bold 
     self.status.stringValue=string(ui.status);
 }
 - (void)applicationDidBecomeActive:(NSNotification *)notification { [self refresh:nil]; }
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
+    // Finder may deliver a reopen to the original process instead of launching another.
+    if (!self.window) return YES;
+    if (self.window.miniaturized) [self.window deminiaturize:nil];
+    [self.window makeKeyAndOrderFront:nil];
+    if (visible && !self.window.attachedSheet)
+        [alreadyOpenAlert() beginSheetModalForWindow:self.window completionHandler:nil];
+    return NO;
+}
 - (void)install:(id)sender { [self runOperation:NO]; }
 - (void)uninstall:(id)sender {
     if (self.busy || resolveRunning()) { [self refresh:nil]; return; }
@@ -258,8 +282,34 @@ static NSTextField *label(NSString *text, NSRect frame, CGFloat size, BOOL bold 
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
+        NSString *identifier = NSBundle.mainBundle.bundleIdentifier;
+        NSError *error = nil;
+        NSURL *cache = [NSFileManager.defaultManager URLForDirectory:NSCachesDirectory
+            inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:&error];
+        NSURL *lockURL = [cache URLByAppendingPathComponent:[identifier stringByAppendingString:@".lock"]];
+        const int fd = lockURL ? lockInstallerInstance(lockURL.fileSystemRepresentation) : -1;
+        if (fd < 0 && lockURL) error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+        const BOOL duplicate = fd >= 0 ? olderInstallerIsOpen(identifier)
+            : [error.domain isEqualToString:NSPOSIXErrorDomain] && error.code == EWOULDBLOCK;
+#ifdef UNBOUND_INSTALLER_TEST
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--probe-instance"]) {
+            if (duplicate) return 2;
+            return fd >= 0 ? 0 : 1;
+        }
+        if ((duplicate || fd < 0) && [NSProcessInfo.processInfo.arguments containsObject:@"--smoke-test"]) {
+            fprintf(stderr, "Could not acquire the fixture installer instance lock.\n");
+            return 1;
+        }
+#endif
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        if (duplicate || fd < 0) {
+            if (fd >= 0) close(fd);
+            NSAlert *alert = duplicate ? alreadyOpenAlert() : [NSAlert alertWithError:error];
+            [app activateIgnoringOtherApps:YES];
+            [alert runModal];
+            return 1;
+        }
         NSMenu *menu = [[NSMenu alloc] init];
         NSMenuItem *item = [[NSMenuItem alloc] init];
         NSMenu *application = [[NSMenu alloc] initWithTitle:applicationName()];
@@ -269,6 +319,7 @@ int main(int argc, const char *argv[]) {
         __attribute__((objc_precise_lifetime)) Installer *delegate = [[Installer alloc] init];
         app.delegate = delegate;
         [app run];
+        close(fd);
     }
     return 0;
 }
