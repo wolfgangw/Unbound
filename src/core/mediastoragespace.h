@@ -3,6 +3,7 @@
 #include <QAbstractButton>
 #include <QEvent>
 #include <QLayout>
+#include <QPainter>
 #include <QPointer>
 #include <QScopedValueRollback>
 #include <QTimer>
@@ -12,6 +13,24 @@ namespace Unbound {
 // Resolve allocates these siblings explicitly. While Clone needs the Storage
 // selector, remove just the empty column from that allocation.
 class MediaStorageSpace final : public QObject {
+    class HiddenIndicator final : public QWidget {
+    public:
+        explicit HiddenIndicator(QAbstractButton *button) : QWidget(button) {
+            setObjectName("unboundHiddenStorageIndicator");
+            setAttribute(Qt::WA_TransparentForMouseEvents);
+            // A native toolbar stylesheet can give ordinary children an opaque
+            // background. Keep the native glyph underneath our only paint.
+            setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+            setAttribute(Qt::WA_NoSystemBackground);
+            setGeometry(button->rect());
+        }
+    protected:
+        void paintEvent(QPaintEvent *) override {
+            auto tint=parentWidget()->palette().color(QPalette::Window);
+            tint.setAlphaF(0.5);
+            QPainter(this).fillRect(rect(),tint);
+        }
+    };
     struct Region {
         QPointer<QWidget> widget;
         QRect native, applied;
@@ -46,19 +65,9 @@ public:
         // Resolve reads the native checked state even with signals blocked.
         // Keep it on for Clone and mute only the button's appearance.
         if(!m_hiddenIndicator) {
-            auto shade=new QWidget(m_selector);
-            shade->setObjectName("unboundHiddenStorageIndicator");
-            shade->setAttribute(Qt::WA_TransparentForMouseEvents);
-            auto palette=m_selector->palette();
-            auto background=palette.color(QPalette::Window);
-            background.setAlphaF(0.5);
-            palette.setColor(QPalette::Window,background);
-            shade->setPalette(palette);
-            shade->setAutoFillBackground(true);
-            shade->setGeometry(m_selector->rect());
-            m_hiddenIndicator=shade;
+            m_hiddenIndicator=new HiddenIndicator(m_selector);
             m_selector->installEventFilter(this);
-            shade->show();
+            m_hiddenIndicator->show();
         }
         return true;
     }

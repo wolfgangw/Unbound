@@ -7,6 +7,7 @@
 #include "pagelayoutmenu.h"
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QToolButton>
 
@@ -29,6 +30,24 @@ static void testMediaClone(QWidget *media) {
     regions->resize(1200,260); regions->show();
     auto storage=new MediaStorageTestButton(media);
     storage->setObjectName("btnMediaToggleMediaLibraryVisibility"); storage->setCheckable(true);
+    // Toolbar styles also apply to child widgets. Exercise the painted symbol.
+    storage->setStyleSheet("QWidget { background-color: #343434; }"
+        "QWidget#btnMediaToggleMediaLibraryVisibility > QWidget {"
+        " background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #434343, stop:1 #303030);"
+        " border: 1px solid #303030; }");
+    QPixmap glyph(16,16);
+    glyph.fill(Qt::black);
+    { QPainter painter(&glyph); painter.fillRect(8,0,8,16,Qt::white); }
+    storage->setIcon(QIcon(glyph));
+    storage->setIconSize(glyph.size());
+    storage->setFixedSize(40,28);
+    auto glyphContrast=[storage] {
+        QImage image(storage->size(),QImage::Format_RGB32);
+        image.fill(Qt::black);
+        storage->render(&image);
+        const auto center=image.rect().center();
+        return qGray(image.pixel(center+QPoint(4,0)))-qGray(image.pixel(center-QPoint(4,0)));
+    };
     auto storageSlot=new QWidget(regions); storageSlot->setObjectName("frameMediaPageMediaStorage");
     storageSlot->resize(400,260);
     auto storageHeader=new QWidget; storageHeader->setObjectName("frameMediaStorageTitleBarTop");
@@ -112,11 +131,16 @@ static void testMediaClone(QWidget *media) {
     sendMouse(QEvent::MouseMove,QPoint(-10,-10),Qt::NoButton,Qt::LeftButton);
     sendMouse(QEvent::MouseButtonRelease,QPoint(-10,-10),Qt::LeftButton,Qt::NoButton);
     require(storage->isChecked() && storageSlot->isVisible() && jobs->isVisible(),"Cancelled Storage press changed the panels");
+    const int shownContrast=glyphContrast();
+    require(shownContrast>200,"Fixture Storage symbol was not visible before hiding");
     clickStorage();
     LayoutTest::settle();
     require(storageHiddenIndependently() && storageDivider->isHidden()
         && slot->x()==0 && jobs->isVisible() && clone->isChecked() && cloneChanges==0 && coupledClicks==0,
         "Hiding docked Storage closed Clone or kept the Storage column");
+    const int hiddenContrast=glyphContrast();
+    require(hiddenContrast>shownContrast/3 && hiddenContrast<shownContrast,
+        "Hiding Storage must dim the symbol while keeping it readable");
     media->hide(); LayoutTest::settle(); media->show(); LayoutTest::settle();
     require(storageHiddenIndependently() && jobs->isVisible() && cloneChanges==0,
         "Returning to Media lost the independent Storage and Clone state");
@@ -140,6 +164,7 @@ static void testMediaClone(QWidget *media) {
     require(storage->isChecked() && !storage->findChild<QWidget *>("unboundHiddenStorageIndicator")
         && storageSlot->isVisible() && slot->x()==401 && jobs->isVisible() && cloneChanges==0 && coupledClicks==0,
         "Showing docked Storage did not restore its slot on the first click");
+    require(glyphContrast()==shownContrast,"Reopening Storage did not restore the native symbol");
     menu=openMenu();
     auto recalls=menu->findChildren<QAbstractButton *>("unboundLayoutRecall");
     auto saved=std::find_if(recalls.begin(),recalls.end(),[&](auto b){return b->text()==savedName;});
