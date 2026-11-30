@@ -22,10 +22,15 @@ public:
         return temporary(button) ? button->property(property()).toBool() : button->isChecked();
     }
     void begin(QAbstractButton *button) {
+        end();
+        begin(button,checked(button));
+    }
+    void begin(QAbstractButton *button,bool userChoice) {
         end(); if(!button)return;
         m_button=button; m_previous=button->property(property());
-        button->setProperty(property(),checked(button));
+        button->setProperty(property(),userChoice);
     }
+    QAbstractButton *button() const { return m_button; }
     void end() {
         if(m_button)m_button->setProperty(property(),m_previous);
         m_button=nullptr;m_previous={};

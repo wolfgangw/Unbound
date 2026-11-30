@@ -10,6 +10,7 @@
 #include <QVector>
 #include <utility>
 #include "nativetogglestate.h"
+#include "mediastoragespace.h"
 #include "windowinteraction.h"
 
 namespace Unbound {
@@ -60,6 +61,8 @@ private:
             && m_button && m_button->isVisible() && m_button->isEnabled();
     }
     void restoreRegions(bool restoreBounds=true) {
+        if(m_regions.isEmpty() && !m_parent) return;
+        MediaStorageSpace::NativeAllocation allocation(m_slot);
         const auto regions=std::move(m_regions);
         m_regions.clear();
         for(const auto &r:regions) if(auto w=r.widget.data()) {
@@ -82,6 +85,7 @@ private:
     void measure() {
         if(!available()) return;
         QScopedValueRollback<bool> guard(m_changing,true);
+        MediaStorageSpace::NativeAllocation allocation(m_slot);
         restoreRegions();
         m_intent.end();
         if(m_button->isChecked()) m_button->click();
@@ -112,6 +116,7 @@ private:
     void applyClosed() {
         if(!m_parent) return;
         QScopedValueRollback<bool> guard(m_changing,true);
+        MediaStorageSpace::NativeAllocation allocation(m_slot);
         QPointer<QLayout> layout=m_parent->layout();
         for(const auto &r:m_regions) if(auto w=r.widget.data()) {
             if(w->parentWidget()!=m_parent) continue;
@@ -130,11 +135,13 @@ private:
             // siblings. A native reallocation is measured once per event turn.
             if(m_parent==m_slot->parentWidget() && m_parent->size()==m_parentSize && m_button->isChecked()) {
                 bool newLayout=false, alreadyClosed=true;
+                auto storage=MediaStorageSpace::forSlot(m_slot);
                 for(const auto &r:m_regions) if(auto w=r.widget.data()) {
-                    const bool hidden=w->isHidden();
+                    const bool hidden=storage ? storage->nativeHidden(w) : w->isHidden();
+                    const QRect bounds=storage ? storage->nativeBounds(w) : w->geometry();
                     const bool managed=m_parent->layout()!=nullptr;
-                    const bool closed=hidden==r.closedHidden && (hidden || managed || w->geometry()==r.closed);
-                    const bool open=hidden==r.openHidden && (hidden || managed || w->geometry()==r.open);
+                    const bool closed=hidden==r.closedHidden && (hidden || managed || bounds==r.closed);
+                    const bool open=hidden==r.openHidden && (hidden || managed || bounds==r.open);
                     if(w->parentWidget()!=m_parent || (!closed && !open)) { newLayout=true; break; }
                     if(!closed) alreadyClosed=false;
                 }

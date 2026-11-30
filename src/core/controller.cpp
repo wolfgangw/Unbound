@@ -33,6 +33,8 @@
 namespace {
 std::atomic<int> resolveEdition{-1};
 namespace Catalogue = Unbound::PaneCatalogue;
+const auto mediaCloneName=QLatin1String("frameMediaPageCloneTool");
+const auto mediaStorageName=QLatin1String("frameMediaPageMediaStorage");
 bool preservesNativeLayout(const QString &name) {
     const auto pane=Catalogue::find(name);
     return pane && pane->preserveNativeLayout();
@@ -81,6 +83,7 @@ public:
     ~Controller() override
     {
         if(qApp) qApp->removeEventFilter(this);
+        endStorageCollapse();
         delete m_layoutMenu.data();
         delete m_colorTray.data();
         delete m_colorTools.data();
@@ -456,23 +459,32 @@ private:
             if(pane && panePage(pane) && panePage(pane)->isVisible() && pane->layout() && (pane->layout()->count() || Unbound::ColorNativePalette::palette(pane))) return;
         }
         m_restoringToggles=true;
-        for(bool checked:{false,true}) for(const auto &name:m_pendingLayoutToggles.values()) {
+        auto restoreToggle=[this,&page](const QString &name) {
             const auto key=settingsKey(name);
-            if(Unbound::PaneSettings::pageForPane(key)!=page || m_settings.toggle(key)!=checked) continue;
+            if(Unbound::PaneSettings::pageForPane(key)!=page) return;
+            const bool checked=m_settings.toggle(key);
             auto pane=m_candidates.value(name);
-            if(!pane) continue;
+            if(!pane) return;
             auto toggle=nativeToggle(pane,name);
-            if(!toggle) continue;
+            if(!toggle) return;
             auto session=m_sessions.value(name);
-            if(m_settings.floating(key) && (!session || !session->active())) continue;
+            if(m_settings.floating(key) && (!session || !session->active())) return;
+            if(name==mediaStorageName) {
+                m_storageOpenedForClone.clear();
+                if(checked) endStorageCollapse();
+            }
             if(name==QLatin1String("frameMediaPageMetadataWidget") && session && session->active()) {
                 session->setMediaMetadataExpanded(toggle,checked);
             } else if(toggle->isChecked()!=checked) {
-                if(!checked && session && session->active() && !preservesNativeLayout(name)) session->reclaimNativeSpace(toggle);
+                if(!checked && session && session->active() && !preservesNativeLayout(name)) reclaimPaneSpace(name,session,toggle);
                 else toggle->click();
             }
             m_pendingLayoutToggles.remove(name);
-        }
+        };
+        for(bool checked:{false,true}) for(const auto &name:m_pendingLayoutToggles.values())
+            if(name!=mediaStorageName && m_settings.toggle(settingsKey(name))==checked) restoreToggle(name);
+        // Opening Clone can also open Storage. The recalled Storage choice wins.
+        if(m_pendingLayoutToggles.contains(mediaStorageName)) restoreToggle(mediaStorageName);
         m_restoringToggles=false;
 
         if(m_layoutMenu && m_layoutMenu->page()==page) m_layoutMenu->finishRecall();
@@ -552,6 +564,11 @@ private:
             if (!matchesNativeToggle(it.key(),name)) continue;
             m_toggles[it.key()].append(button);
             m_watchedToggles.insert(button);
+            if(it.key()==mediaCloneName) observeMediaClone(button);
+            if(it.key()==mediaStorageName) connect(button,&QAbstractButton::toggled,this,[this,button](bool open) {
+                if(!open && m_storageOpenedForClone==button) m_storageOpenedForClone.clear();
+                if(!open && m_deferredStorageCollapse.button()==button) endStorageCollapse();
+            });
             connect(button,&QAbstractButton::clicked,this,[this,button,name=it.key()] {
                 if(name==QLatin1String("frameMediaPageMetadataWidget")) {
                     auto session=m_sessions.value(name);
@@ -570,6 +587,72 @@ private:
                 if (session->active() && preservesNativeLayout(it.key())) session->observeNativeToggle(button);
             break;
         }
+    }
+    void observeMediaClone(QAbstractButton *clone)
+    {
+        connect(clone,&QAbstractButton::toggled,this,[this](bool open) {
+            if(!open && m_deferredStorageCollapse.button()) scheduleDiscovery();
+        });
+        // Resolve can open Storage in its own Clone handler. Sample before
+        // that handler, and claim the change only after a completed opening.
+        connect(clone,&QAbstractButton::pressed,this,[this,clone] {
+            m_storageBeforeClone.clear();
+            if(clone->isChecked()) return;
+            auto storage=nativeToggle(clone,mediaStorageName);
+            if(storage && !storage->isChecked()) m_storageBeforeClone=storage;
+        });
+        connect(clone,&QAbstractButton::clicked,this,[this,clone](bool open) {
+            if(open && m_storageBeforeClone) {
+                m_storageOpenedForClone=m_storageBeforeClone;
+                auto storageSession=m_sessions.value(mediaStorageName);
+                if(storageSession && storageSession->active())
+                    beginStorageCollapse(m_storageBeforeClone);
+            }
+            m_storageBeforeClone.clear();
+            if(open || !m_storageOpenedForClone) return;
+            auto session=m_sessions.value(mediaCloneName);
+            if(session && session->active()) return; // Only the original slot closed.
+            auto storage=m_storageOpenedForClone;
+            m_storageOpenedForClone.clear();
+            if(m_deferredStorageCollapse.button()==storage) return; // Reclaim after native close settles.
+            if(storage==nativeToggle(clone,mediaStorageName) && storage->isChecked()) storage->click();
+        });
+    }
+    void beginStorageCollapse(QAbstractButton *toggle)
+    {
+        if(m_storageSpace && m_deferredStorageCollapse.button()==toggle) return;
+        endStorageCollapse();
+        m_deferredStorageCollapse.begin(toggle,false);
+        auto slot=m_candidates.value(mediaStorageName);
+        if(slot && slot->parentWidget()) m_storageSpace=new Unbound::MediaStorageSpace(slot,toggle);
+    }
+    void endStorageCollapse()
+    {
+        delete m_storageSpace.data();
+        m_deferredStorageCollapse.end();
+    }
+    void reclaimPaneSpace(const QString &name,Unbound::SidebarFloatSession *session,QAbstractButton *toggle)
+    {
+        if(name==mediaStorageName) {
+            auto clone=nativeToggle(toggle,mediaCloneName);
+            if(clone && clone->isChecked()) {
+                // Resolve closes docked Clone when Storage is switched off.
+                // Keep its selector on and reclaim the column geometrically.
+                beginStorageCollapse(toggle);
+                return;
+            }
+        }
+        session->reclaimNativeSpace(toggle);
+    }
+    void finishDeferredStorageCollapse()
+    {
+        auto storage=m_deferredStorageCollapse.button();
+        if(!storage || !storage->isVisible() || !storage->isEnabled()) return;
+        auto clone=nativeToggle(storage,mediaCloneName);
+        if(!clone || clone->isChecked() || m_pendingLayoutToggles.contains(mediaCloneName)) return;
+        endStorageCollapse();
+        auto session=m_sessions.value(mediaStorageName);
+        if(session && session->active()) session->reclaimNativeSpace(storage);
     }
     QAbstractButton *nativeToggle(QWidget *pane, const QString &name)
     {
@@ -730,6 +813,10 @@ private:
                 settingsError(m_settings.save(settingsKey(name), geometry));
             };
             session->userDocked = [this, name] {
+                if(name==mediaStorageName) {
+                    endStorageCollapse();
+                    m_storageOpenedForClone.clear();
+                }
                 settingsError(m_settings.saveFloating(settingsKey(name), false));
                 // Also suppress retries if saving the user's choice failed.
                 m_restoreAttempted.insert(name);
@@ -807,7 +894,7 @@ private:
                 else if (savedChoice) {
                     m_restoringToggles = true;
                     if (toggle->isChecked() != m_settings.toggle(settingsKey(name))) {
-                        if (toggle->isChecked()) session->reclaimNativeSpace(toggle);
+                        if (toggle->isChecked()) reclaimPaneSpace(name,session,toggle);
                         else toggle->click();
                     }
                     m_restoringToggles = false;
@@ -815,7 +902,7 @@ private:
                 else if (!automatic && toggle->isChecked()) {
                     // Detach first, then let Resolve collapse the original slot
                     // through its native handler. Never alter a failed detach.
-                    session->reclaimNativeSpace(toggle);
+                    reclaimPaneSpace(name,session,toggle);
                 }
                 if (!savedChoice) settingsError(m_settings.saveToggle(settingsKey(name),Unbound::NativeToggleState::checked(toggle)));
             }
@@ -991,6 +1078,7 @@ private:
         }
         restoreColorToggles();
         restoreLayoutToggles();
+        finishDeferredStorageCollapse();
         if(!pendingColorPanes()) {
             restoreDeferredLightbox();
             if(auto clips=m_sessions.value("m_pLightBox")) clips->suspendClipsMode(false);
@@ -1024,6 +1112,9 @@ private:
     QString m_lastSettingsError;
     bool m_restoringToggles = false;
     QSet<QAbstractButton *> m_watchedToggles;
+    QPointer<QAbstractButton> m_storageBeforeClone, m_storageOpenedForClone;
+    Unbound::NativeToggleState m_deferredStorageCollapse;
+    QPointer<Unbound::MediaStorageSpace> m_storageSpace;
     QSet<QString> m_activationRequested;
     QSet<QString> m_initializingNative;
     QSet<QString> m_restoreAttempted;

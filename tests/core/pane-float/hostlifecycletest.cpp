@@ -8,6 +8,121 @@
 #include <QTemporaryDir>
 #include <QToolButton>
 
+static void testMediaClone(QWidget *media) {
+    using LayoutTest::require;
+    auto regions=new QWidget(media);
+    regions->resize(1200,260); regions->show();
+    auto storage=new QToolButton(media);
+    storage->setObjectName("btnMediaToggleMediaLibraryVisibility"); storage->setCheckable(true);
+    auto storageSlot=new QWidget(regions); storageSlot->setObjectName("frameMediaPageMediaStorage");
+    storageSlot->resize(400,260);
+    auto storageHeader=new QWidget; storageHeader->setObjectName("frameMediaStorageTitleBarTop");
+    (new QVBoxLayout(storageSlot))->addWidget(storageHeader);
+    auto storageOptions=new QToolButton; storageOptions->setObjectName("btnOptions");
+    (new QHBoxLayout(storageHeader))->addWidget(storageOptions);
+    auto clone=new QToolButton(media);
+    clone->setObjectName("btnMediaToggleCloneToolVisibility"); clone->setCheckable(true);
+    auto slot=new QWidget(regions); slot->setObjectName("frameMediaPageCloneTool"); slot->resize(380,250);
+    auto viewer=new QWidget(regions); viewer->setObjectName("frameMediaPageVideoPlayers"); viewer->show();
+    auto storageDivider=new QWidget(regions); storageDivider->setObjectName("mediaStorageRightAnchor_Splitter");
+    auto cloneDivider=new QWidget(regions); cloneDivider->setObjectName("cloneToolRightAnchor_Splitter");
+    auto metadataSlot=new QWidget(regions);
+    QToolButton metadataToggle(media); metadataToggle.setCheckable(true); metadataToggle.show();
+    int storageWidth=400,metadataChanges=0;
+    auto arrange=[&] {
+        const int cloneLeft=storage->isChecked() ? storageWidth+1 : 0;
+        const int viewerLeft=cloneLeft+(clone->isChecked() ? 381 : 0);
+        const int right=regions->width()-(metadataToggle.isChecked()?100:0);
+        storageSlot->setGeometry(0,0,storageWidth,250);
+        slot->setGeometry(cloneLeft,0,380,250);
+        viewer->setGeometry(viewerLeft,0,right-viewerLeft,250);
+        storageDivider->setGeometry(storageWidth,0,1,250);
+        cloneDivider->setGeometry(viewerLeft-1,0,1,250);
+        storageDivider->setVisible(storage->isChecked());
+        cloneDivider->setVisible(clone->isChecked());
+        metadataSlot->setVisible(metadataToggle.isChecked());
+    };
+    QObject::connect(&metadataToggle,&QToolButton::toggled,&metadataToggle,[&] { ++metadataChanges; arrange(); });
+    auto jobs=new QWidget; jobs->setObjectName("m_CloneToolWidget");
+    (new QVBoxLayout(slot))->addWidget(jobs);
+    auto header=new QWidget; header->setObjectName("cloneToolWidgetTopBar");
+    (new QVBoxLayout(jobs))->addWidget(header);
+    auto options=new QToolButton; options->setObjectName("m_btnOptions");
+    (new QHBoxLayout(header))->addWidget(options);
+    QObject::connect(clone,&QToolButton::toggled,slot,[=](bool open) {
+        slot->setVisible(open);
+        if(open) storage->setChecked(true); // Resolve leaves Storage open on close.
+    });
+    QObject::connect(storage,&QToolButton::toggled,storageSlot,[=](bool open) {
+        storageSlot->setVisible(open);
+        if(!open) clone->setChecked(false); // Closing Storage also closes docked Clone.
+    });
+    QObject::connect(storage,&QToolButton::toggled,&metadataToggle,arrange);
+    QObject::connect(clone,&QToolButton::toggled,&metadataToggle,arrange);
+    storageSlot->hide(); storage->show(); clone->show(); slot->hide(); LayoutTest::settle();
+
+    clone->click(); require(storage->isChecked(),"Opening Clone did not open Storage");
+    clone->click(); require(!storage->isChecked(),"Closing Clone left borrowed Storage open");
+    storage->click(); clone->click(); clone->click();
+    require(storage->isChecked(),"Closing Clone hid previously open Storage");
+    storage->click(); clone->click(); storage->click(); storage->click(); clone->click(); clone->click();
+    require(storage->isChecked(),"Closing Clone overrode the user's newer Storage choice");
+    storage->click(); clone->click(); LayoutTest::settle();
+    auto undock=header->findChild<QToolButton *>("resolvePaneUndockButton");
+    require(undock,"Clone Tool did not acquire its native header button");
+    undock->click(); LayoutTest::settle();
+    require(!clone->isChecked() && storage->isChecked() && jobs->isVisible()
+        && jobs->window()->objectName()=="unboundFloating_frameMediaPageCloneTool",
+        "Clone tearoff closed Storage or lost the native jobs widget");
+    undock->click(); LayoutTest::settle();
+    require(clone->isChecked() && storage->isChecked() && jobs->parentWidget()==slot,
+        "Docking Clone did not restore its native content or kept Storage hidden");
+    clone->click(); require(!storage->isChecked(),"Docking Clone lost the original Storage choice");
+    storage->click(); clone->click(); LayoutTest::settle();
+    auto floatStorage=storageHeader->findChild<QToolButton *>("resolvePaneUndockButton");
+    require(floatStorage,"Storage did not acquire its native header button");
+    floatStorage->click(); LayoutTest::settle();
+    require(clone->isChecked() && jobs->isVisible() && jobs->window()==media->window()
+        && storageHeader->window()->objectName()=="unboundFloating_frameMediaPageMediaStorage"
+        && storage->isChecked() && !Unbound::NativeToggleState::checked(storage),
+        "Floating Storage closed docked Clone or persisted its temporary Storage requirement");
+    require(storageSlot->isHidden() && storageDivider->isHidden() && slot->x()==0 && slot->width()==380
+        && cloneDivider->x()==380 && viewer->geometry()==QRect(381,0,819,250),
+        "Floating Storage left an empty column beside docked Clone");
+    regions->resize(1300,260); storageWidth=460; arrange(); LayoutTest::settle();
+    require(slot->x()==0 && viewer->geometry()==QRect(381,0,919,250) && storageDivider->isHidden(),
+        "Native resize reinstated the empty Storage column");
+    metadataToggle.setChecked(true); LayoutTest::settle();
+    {
+        Unbound::MediaMetadataSpace metadata(metadataSlot,media,&metadataToggle);
+        metadata.setExpanded(false); LayoutTest::settle();
+        const int changes=metadataChanges;
+        arrange(); LayoutTest::settle(); LayoutTest::settle();
+        require(metadataChanges==changes && metadataToggle.isChecked() && metadataSlot->isHidden()
+            && storageSlot->isHidden() && slot->x()==0 && viewer->geometry()==QRect(381,0,919,250),
+            "Media Metadata and Storage competed for the viewer allocation");
+        metadata.setExpanded(true);
+        require(viewer->geometry()==QRect(381,0,819,250),"Expanding Metadata lost the reclaimed left column");
+    }
+    clone->click(); LayoutTest::settle();
+    require(!storage->isChecked() && storageSlot->isHidden() && storageHeader->isVisible(),
+        "Closing Clone did not reclaim the floating Storage placeholder");
+    floatStorage->click(); LayoutTest::settle();
+    clone->click(); floatStorage->click(); LayoutTest::settle();
+    undock->click(); LayoutTest::settle();
+    require(!storage->isChecked() && jobs->isVisible() && storageHeader->isVisible(),
+        "Floating both Storage and Clone left a docked slot open or hid a host");
+    undock->click(); LayoutTest::settle();
+    floatStorage->click(); LayoutTest::settle();
+    require(storageSlot->isVisible() && storageDivider->isVisible() && slot->x()==461
+        && viewer->geometry()==QRect(842,0,358,250),
+        "Redocking Storage did not restore the latest native column allocation");
+    clone->click(); LayoutTest::settle();
+    require(storage->isChecked() && storageHeader->window()==media->window(),
+        "Closing Clone hid explicitly redocked Storage");
+    std::puts("PASS: Media Storage space reclamation with docked Clone, Metadata, resize and redocking");
+}
+
 void testHostLifecycle() {
     using namespace Unbound;
     using LayoutTest::require;
@@ -215,6 +330,7 @@ void testAuxiliaryPageContext() {
         && header->window()->objectName()=="unboundFloating_frameMediaPageMetadataWidget",
         "Manual Media Metadata detachment left the native sidebar open");
     std::puts("PASS: Media Metadata reclaims its sidebar on startup and manual detachment, and restores it on docking");
+    testMediaClone(media);
     delete qApp->findChild<QObject *>("UnboundPaneController");
     if(previous.isNull())qunsetenv("UNBOUND_SETTINGS_FILE");else qputenv("UNBOUND_SETTINGS_FILE",previous);
     std::puts("PASS: controller startup discovers catalogued auxiliary panes outside the main window");

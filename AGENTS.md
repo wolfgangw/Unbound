@@ -35,7 +35,7 @@ Intel Mac operation remains unvalidated and is offered for community testing.
 
 | Page | Supported content |
 | --- | --- |
-| Media | Media Storage, Media Pool, Inspector, Metadata and floating Video Scopes |
+| Media | Media Storage, Clone Tool, Media Pool, Inspector, Metadata and floating Video Scopes |
 | Edit | Media Pool, Effects, Sound Library, Keyframe Editor, Edit Index, Inspector, Metadata, Mixer, Source and Program viewers, floating Video Scopes |
 | Color | Nodes, Gallery, LUTs, Media Pool, Effects, Timeline, Clips, Viewer and lower Color controls |
 | Fairlight | Media Pool, Effects, Index, Groups, Sound Library, ADR, Mixer, Metadata and Inspector. Meters are excluded. |
@@ -140,6 +140,13 @@ regions with Metadata closed and retain those bounds with its selector on.
 Persist the user's sidebar choice. During main-window resize keep the reclaimed
 sidebar closed, then resume delivery. Keep occupied hosts on page switches and
 delete empty hosts and compositors after docking.
+
+On Media, closing Clone Tool closes Storage if Clone opened it. Tearing off
+Clone keeps Storage available. An explicit Storage choice takes precedence.
+While Storage floats and Clone stays docked, keep the native Storage selector
+on, hide its empty column and divider, shift Clone left at its native width,
+and extend the viewer to meet it. Metadata measures the native allocation
+before this adjustment. Saved layouts retain the requested Storage visibility.
 
 Associate panes with their **logical page**, including named auxiliary pages in
 Dual Screen mode. A pane changing top-level owner or an auxiliary window closing

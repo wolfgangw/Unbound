@@ -10,7 +10,7 @@ namespace Unbound {
 namespace PaneCatalogue {
 enum class Page { Edit, Color, Fairlight, Media, Cut, Fusion, Deliver };
 enum class Kind { Sidebar, Viewer, NativeWindow };
-enum class Header { None, MediaPool, MediaStorage, SoundLibrary, Keyframes, Effects, Index,
+enum class Header { None, MediaPool, MediaStorage, CloneTool, SoundLibrary, Keyframes, Effects, Index,
     Inspector, Metadata, Mixer, Nodes, Gallery, Luts, Groups, Adr, TimelineCorner, ClipsGutter, ColorViewer, ColorControl };
 struct PageDescriptor {
     Page id;
@@ -127,6 +127,7 @@ struct PaneDescriptor {
 inline const QVector<PaneDescriptor> &panes() {
     static const QVector<PaneDescriptor> entries=[] { QVector<PaneDescriptor> result={
         {"frameMediaPageMediaStorage","Media Storage",Page::Media,"MediaLibraryVisibility","",Header::MediaStorage,true,Kind::Sidebar,"","","btnMediaToggleMediaLibrary"},
+        {"frameMediaPageCloneTool","Clone Tool",Page::Media,"CloneToolVisibility","",Header::CloneTool,true},
         {"frameMediaPageMediaPool","Media Pool",Page::Media,"","",Header::MediaPool,false},
         {"frameMediaPageInspector","Inspector",Page::Media,"InspectorVisibility","",Header::Inspector,true,Kind::Sidebar,"","","btnMediaToggleInspectorPanelVisibilityDSM"},
         {"frameMediaPageMetadataWidget","Metadata",Page::Media,"MetadataVisibility","",Header::Metadata,true,Kind::Sidebar,"","","btnMediaToggleMetadataPanelVisibilityDSM"},
@@ -190,6 +191,7 @@ inline bool matchesHeader(Header header,const QString &name,const QString &paren
     switch(header) {
     case Header::MediaPool: return name=="btnMediaPoolOptions" && parent=="frameMediaPoolTitleBarTop";
     case Header::MediaStorage: return name=="btnOptions" && parent=="frameMediaStorageTitleBarTop";
+    case Header::CloneTool: return name=="m_btnOptions" && parent=="cloneToolWidgetTopBar";
     case Header::Inspector: return name=="btnTitleOptions" && parent=="frameEffectsWidgetsTitle";
     case Header::Mixer: return name=="btnAudioMixerOptions" && (parent=="frameOptions" || parent=="frameHeaderContainer");
     case Header::Effects: return (name=="btnOptions" && parent=="frameEffectTopBar")
