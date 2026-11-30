@@ -208,6 +208,36 @@ static void testMediaClone(QWidget *media) {
     require(storageSlot->isHidden() && storageDivider->isHidden() && slot->x()==0 && slot->width()==380
         && cloneDivider->x()==380 && viewer->geometry()==QRect(381,0,819,250),
         "Floating Storage left an empty column beside docked Clone");
+    // Recalling a floating Storage layout while docked Storage is hidden must
+    // clear the docked-hidden indicator and state while keeping the column collapsed.
+    menu=openMenu();
+    QString floatingStorageName;
+    settleLayout.restart();
+    do { LayoutTest::settle(); error=menu->save(floatingStorageName); }
+    while(error==Unbound::LayoutCommandGate::busyMessage() && settleLayout.elapsed()<3500);
+    require(error.isEmpty(),qPrintable(error));
+    menu->dismiss();
+    floatStorage->click(); LayoutTest::settle();
+    clickStorage();
+    for(int i=0;i<8;++i) LayoutTest::settle(); // Let PaneDockingGuard settle before recalling.
+    require(storageHiddenIndependently(),"Precondition failed: docked Storage was not hidden before recall");
+    menu=openMenu();
+    recalls=menu->findChildren<QAbstractButton *>("unboundLayoutRecall");
+    saved=std::find_if(recalls.begin(),recalls.end(),[&](auto b){return b->text()==floatingStorageName;});
+    require(saved!=recalls.end(),"Missing saved floating Storage layout");
+    (*saved)->click(); LayoutTest::settle(); LayoutTest::settle();
+    menu->dismiss();
+    require(storageHeader->window()->objectName()=="unboundFloating_frameMediaPageMediaStorage",
+        "Recalling floating Storage over docked-hidden Storage did not float Storage");
+    require(clone->isChecked() && jobs->isVisible() && jobs->window()==media->window(),
+        "Recalling floating Storage over docked-hidden Storage closed docked Clone");
+    require(storageSlot->isHidden() && storageDivider->isHidden() && slot->x()==0,
+        "Recalling floating Storage over docked-hidden Storage reopened the empty Storage column");
+    require(!storage->findChild<QWidget *>("unboundHiddenStorageIndicator")
+        && Unbound::MediaStorageSpace::forSlot(storageSlot)
+        && !Unbound::MediaStorageSpace::forSlot(storageSlot)->hiddenDocked()
+        && glyphContrast()==shownContrast,
+        "Recalling floating Storage over docked-hidden Storage left the dimmed indicator or hiddenDocked state");
     regions->resize(1300,260); storageWidth=460; arrange(); LayoutTest::settle();
     require(slot->x()==0 && viewer->geometry()==QRect(381,0,919,250) && storageDivider->isHidden(),
         "Native resize reinstated the empty Storage column");

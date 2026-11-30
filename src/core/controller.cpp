@@ -670,7 +670,10 @@ private:
     }
     void beginStorageCollapse(QAbstractButton *toggle)
     {
-        if(m_storageSpace && m_deferredStorageCollapse.button()==toggle) return;
+        if(m_storageSpace && m_deferredStorageCollapse.button()==toggle) {
+            m_storageSpace->clearDockedHidden();
+            return;
+        }
         endStorageCollapse();
         m_deferredStorageCollapse.begin(toggle,false);
         auto slot=m_candidates.value(mediaStorageName);

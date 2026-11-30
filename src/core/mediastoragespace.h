@@ -26,7 +26,9 @@ class MediaStorageSpace final : public QObject {
         }
     protected:
         void paintEvent(QPaintEvent *) override {
-            auto tint=parentWidget()->palette().color(QPalette::Window);
+            auto parent=parentWidget();
+            if(!parent) return;
+            auto tint=parent->palette().color(QPalette::Window);
             tint.setAlphaF(0.5);
             QPainter(this).fillRect(rect(),tint);
         }
@@ -70,6 +72,11 @@ public:
             m_hiddenIndicator->show();
         }
         return true;
+    }
+    void clearDockedHidden() {
+        m_hiddenDocked=false;
+        if(m_selector) m_selector->removeEventFilter(this);
+        delete m_hiddenIndicator.data();
     }
     bool hiddenDocked() const { return m_hiddenDocked; }
 

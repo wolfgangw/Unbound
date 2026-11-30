@@ -18,7 +18,10 @@ public:
         button->installEventFilter(this);
         connect(button,&QObject::destroyed,this,&QObject::deleteLater);
     }
-    ~MediaStorageSelector() override { cancel(); }
+    ~MediaStorageSelector() override {
+        cancel();
+        if(m_button) m_button->removeEventFilter(this);
+    }
 private:
     enum class Press { None, Mouse, Key };
     void cancel() {
@@ -27,7 +30,7 @@ private:
     }
     void finish(bool activate) {
         cancel();
-        if(activate && m_button->isEnabled() && m_independent()) m_toggle();
+        if(activate && m_button && m_button->isEnabled() && m_independent()) m_toggle();
     }
     bool eventFilter(QObject *,QEvent *event) override {
         switch(event->type()) {
