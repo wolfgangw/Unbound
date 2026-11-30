@@ -92,6 +92,19 @@ static void testMediaClone(QWidget *media) {
     regions->resize(1300,260); storageWidth=460; arrange(); LayoutTest::settle();
     require(slot->x()==0 && viewer->geometry()==QRect(381,0,919,250) && storageDivider->isHidden(),
         "Native resize reinstated the empty Storage column");
+    // Dragging Clone's divider incrementally from its shifted position must keep
+    // Storage collapsed and track the updated native bounds for restoration.
+    slot->setGeometry(0,0,400,250); cloneDivider->setGeometry(400,0,1,250); viewer->setGeometry(401,0,899,250);
+    LayoutTest::settle();
+    require(storageSlot->isHidden() && storageDivider->isHidden() && slot->geometry()==QRect(0,0,400,250)
+        && cloneDivider->x()==400 && viewer->geometry()==QRect(401,0,899,250),
+        "Incremental Clone divider drag reopened the empty Storage column");
+    if(auto storageSpace=Unbound::MediaStorageSpace::forSlot(storageSlot)) {
+        require(storageSpace->nativeBounds(slot)==QRect(461,0,400,250)
+            && storageSpace->nativeBounds(viewer)==QRect(862,0,438,250),
+            "Incremental Clone divider drag corrupted native bounds");
+    } else require(false,"Missing MediaStorageSpace after Clone divider drag");
+    arrange(); LayoutTest::settle();
     metadataToggle.setChecked(true); LayoutTest::settle();
     {
         Unbound::MediaMetadataSpace metadata(metadataSlot,media,&metadataToggle);
@@ -113,6 +126,16 @@ static void testMediaClone(QWidget *media) {
     require(!storage->isChecked() && jobs->isVisible() && storageHeader->isVisible(),
         "Floating both Storage and Clone left a docked slot open or hid a host");
     undock->click(); LayoutTest::settle();
+    // If docking Storage fails (collapsed slot), recovery must re-collapse the empty column.
+    storageWidth=1; arrange();
+    floatStorage->click();
+    for(int i=0;i<75 && storageHeader->window()->objectName()!="unboundFloating_frameMediaPageMediaStorage";++i)
+        LayoutTest::settle();
+    require(storageHeader->window()->objectName()=="unboundFloating_frameMediaPageMediaStorage"
+        && storageSlot->isHidden() && storageDivider->isHidden() && slot->x()==0
+        && storage->isChecked() && !Unbound::NativeToggleState::checked(storage),
+        "Failed Storage docking recovery left the empty Storage column open");
+    storageWidth=460; arrange(); LayoutTest::settle();
     floatStorage->click(); LayoutTest::settle();
     require(storageSlot->isVisible() && storageDivider->isVisible() && slot->x()==461
         && viewer->geometry()==QRect(842,0,358,250),

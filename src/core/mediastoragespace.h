@@ -16,14 +16,6 @@ class MediaStorageSpace final : public QObject {
         QPointer<QWidget> widget;
         QRect native, applied;
         bool hiddenByUs=false;
-        QRect nativeRect(bool viewer) const {
-            QRect rect=widget->geometry();
-            if(applied.isValid() && rect.left()==applied.left()) {
-                if(viewer) rect.setLeft(native.left());
-                else rect.moveLeft(native.left());
-            }
-            return rect;
-        }
     };
 public:
     MediaStorageSpace(QWidget *slot,QAbstractButton *selector)
@@ -53,7 +45,7 @@ public:
     }
     QRect nativeBounds(QWidget *w) {
         for(auto r:regionsToAdjust())
-            if(r->widget==w) return r->nativeRect(r==&m_viewer);
+            if(r->widget==w) return nativeRect(*r);
         return w->geometry();
     }
     bool nativeHidden(QWidget *w) const {
@@ -83,23 +75,52 @@ private:
     std::array<Region *,5> regionsToAdjust() {
         return {&m_storage,&m_clone,&m_viewer,&m_storageDivider,&m_cloneDivider};
     }
+    QRect nativeRect(const Region &r) const {
+        if(!r.widget) return {};
+        QRect rect=r.widget->geometry();
+        const int shift=m_clone.applied.isValid() ? m_clone.native.left()-m_clone.applied.left() : 0;
+        const bool cloneShifted=shift>0 && m_clone.widget && m_clone.widget->geometry().left()==m_clone.applied.left();
+        if(&r==&m_clone) {
+            if(cloneShifted) rect.translate(shift,0);
+            return rect;
+        }
+        if(&r==&m_viewer || &r==&m_cloneDivider) {
+            if(r.applied.isValid() && rect.left()==r.applied.left()) {
+                if(&r==&m_viewer) rect.setLeft(r.native.left());
+                else rect.moveLeft(r.native.left());
+            } else if(cloneShifted) {
+                // An incremental splitter drag moves Clone's divider and viewer
+                // from their shifted positions while Clone stays left-aligned.
+                const int shiftedEdge=m_clone.widget->geometry().right();
+                const int nativeEdge=shiftedEdge+shift;
+                if(qAbs(rect.left()-shiftedEdge) < qAbs(rect.left()-nativeEdge)) {
+                    if(&r==&m_viewer) rect.setLeft(qMin(rect.left()+shift,rect.right()));
+                    else rect.translate(shift,0);
+                }
+            }
+            return rect;
+        }
+        return rect;
+    }
     void restore() {
         QScopedValueRollback<bool> changing(m_changing,true);
-        for(auto r:regionsToAdjust()) if(auto w=r->widget.data(); w && w->parent()==parent()) {
-            if(r->applied.isValid()) {
-                const auto bounds=r->nativeRect(r==&m_viewer);
-                if(w->geometry()!=bounds) w->setGeometry(bounds);
-            }
-            r->applied={};
-            if(r->hiddenByUs && m_selector && m_selector->isChecked()) w->show();
-            r->hiddenByUs=false;
+        const auto regions=regionsToAdjust();
+        std::array<QRect,5> restored;
+        for(size_t i=0;i<regions.size();++i)
+            if(auto w=regions[i]->widget.data(); w && w->parent()==parent() && regions[i]->applied.isValid())
+                restored[i]=nativeRect(*regions[i]);
+        for(size_t i=0;i<regions.size();++i) if(auto w=regions[i]->widget.data(); w && w->parent()==parent()) {
+            if(restored[i].isValid() && w->geometry()!=restored[i]) w->setGeometry(restored[i]);
+            regions[i]->applied={};
+            if(regions[i]->hiddenByUs && m_selector && m_selector->isChecked()) w->show();
+            regions[i]->hiddenByUs=false;
         }
     }
     void apply() {
         if(!m_attached || m_changing || m_depth || !m_selector || !m_selector->isChecked()) return;
         for(auto r:regionsToAdjust()) if(auto w=r->widget.data()) {
             if(w->parent()!=parent()) { restore(); return; }
-            r->native=r->nativeRect(r==&m_viewer);
+            r->native=nativeRect(*r);
         }
         if(!m_storage.widget || !m_clone.widget || !m_viewer.widget ||
             !m_clone.widget->isVisible() || !m_viewer.widget->isVisible()) { restore(); return; }

@@ -88,6 +88,7 @@ public:
         delete m_colorTray.data();
         delete m_colorTools.data();
         qDeleteAll(m_scopes);
+        m_scopes.clear();
         delete m_viewers.data();
         m_mainPlacement.flush();
         m_mainPlacement.error = {};
@@ -848,6 +849,8 @@ private:
                         const auto key=settingsKey(name);
                         if(name==QLatin1String("frameMediaPageMetadataWidget") && recovered && recovered->active()) {
                             recovered->setMediaMetadataExpanded(toggle,m_settings.hasToggle(key) && m_settings.toggle(key));
+                        } else if(name==mediaStorageName && recovered && recovered->active() && toggle->isChecked()) {
+                            reclaimPaneSpace(name,recovered,toggle);
                         }
                         settingsError(m_settings.saveToggle(key,Unbound::NativeToggleState::checked(toggle)));
                     }
