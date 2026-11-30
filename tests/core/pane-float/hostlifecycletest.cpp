@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "sidebarfloatsession.h"
 #include "layoutadapter.h"
+#include "layoutpendingwork.h"
 #include "panepagecontext.h"
 #include "panesettings.h"
 #include "controller.h"
@@ -219,14 +220,33 @@ static void testMediaClone(QWidget *media) {
     menu->dismiss();
     floatStorage->click(); LayoutTest::settle();
     clickStorage();
-    for(int i=0;i<8;++i) LayoutTest::settle(); // Let PaneDockingGuard settle before recalling.
     require(storageHiddenIndependently(),"Precondition failed: docked Storage was not hidden before recall");
-    menu=openMenu();
-    recalls=menu->findChildren<QAbstractButton *>("unboundLayoutRecall");
-    saved=std::find_if(recalls.begin(),recalls.end(),[&](auto b){return b->text()==floatingStorageName;});
-    require(saved!=recalls.end(),"Missing saved floating Storage layout");
-    (*saved)->click(); LayoutTest::settle(); LayoutTest::settle();
-    menu->dismiss();
+    auto waitForMediaLayout=[&] {
+        auto pending=[&] {
+            if(media->window()->property("unboundLayoutCommandsBusy").toBool()) return true;
+            for(auto work:Unbound::LayoutPendingWork::registry())
+                if(work->pending && work->scope && (work->scope==media->window() || work->scope->isVisible())) return true;
+            return false;
+        };
+        QElapsedTimer deadline; deadline.start();
+        do { LayoutTest::settle(); } while(pending() && deadline.elapsed()<3500);
+        require(!pending(),"Media layout work did not settle");
+    };
+    auto recallStorageLayout=[&](const QString &name) {
+        auto layoutMenu=openMenu();
+        const auto rows=layoutMenu->findChildren<QAbstractButton *>("unboundLayoutRecall");
+        auto row=std::find_if(rows.begin(),rows.end(),[&](auto b){return b->text()==name;});
+        require(row!=rows.end(),"Missing saved Media Storage layout");
+        waitForMediaLayout();
+        (*row)->click();
+        waitForMediaLayout();
+        require((*row)->property("activeLayout").toBool(),"Media Storage layout recall did not take effect");
+        layoutMenu->dismiss();
+    };
+    QPointer<QWidget> indicator=storage->findChild<QWidget *>("unboundHiddenStorageIndicator");
+    recallStorageLayout(savedName);
+    require(indicator && storageHiddenIndependently(),"Recalling hidden Storage replaced its indicator");
+    recallStorageLayout(floatingStorageName);
     require(storageHeader->window()->objectName()=="unboundFloating_frameMediaPageMediaStorage",
         "Recalling floating Storage over docked-hidden Storage did not float Storage");
     require(clone->isChecked() && jobs->isVisible() && jobs->window()==media->window(),

@@ -671,7 +671,9 @@ private:
     void beginStorageCollapse(QAbstractButton *toggle)
     {
         if(m_storageSpace && m_deferredStorageCollapse.button()==toggle) {
-            m_storageSpace->clearDockedHidden();
+            auto storage=m_sessions.value(mediaStorageName);
+            if(storage && storage->active() && m_storageSpace->hiddenDocked())
+                m_storageSpace->clearDockedHidden();
             return;
         }
         endStorageCollapse();
