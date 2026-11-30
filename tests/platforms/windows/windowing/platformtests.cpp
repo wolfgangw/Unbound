@@ -7,6 +7,7 @@
 #include <QCursor>
 #include <QLineEdit>
 #include <QElapsedTimer>
+#include <QOperatingSystemVersion>
 
 // Model Resolve's main frame: client content reaches the outer top edge even
 // though the native style still includes a caption and resize frame.
@@ -938,7 +939,14 @@ bool runPlatformWindowTests(QApplication &app)
             && wcscmp(result.pwszVal, L"ResolvePane.NativeTest") == 0, "Window taskbar grouping identity not copied");
         PropVariantClear(&result);
         properties->Release();
-        check(Unbound::applyPaneDarkCaption(&host, &source), "Windows rejected dark caption colors");
+        const auto os = QOperatingSystemVersion::current();
+        check(os.microVersion() >= 0, "Could not determine the Windows build number");
+        const bool supportsCaptionColors = os >= QOperatingSystemVersion(QOperatingSystemVersion::Windows, 10, 0, 22000);
+        const bool appliedCaptionColors = Unbound::applyPaneDarkCaption(&host, &source);
+        if (supportsCaptionColors)
+            check(appliedCaptionColors, "Windows rejected supported dark caption colors");
+        else
+            check(!appliedCaptionColors, "Dark caption colors unexpectedly succeeded before Windows build 22000");
         RECT bounds{0, 0, 500, 400};
         SendMessage(handle, WM_SIZING, WMSZ_RIGHT, reinterpret_cast<LPARAM>(&bounds));
         check(!dragLayout->isEnabled(), "Native sizing did not defer layout");
@@ -972,7 +980,7 @@ bool runPlatformWindowTests(QApplication &app)
         check(!host.interactiveDragActive() && dragLayout->isEnabled(), "Capture loss left resize active");
         std::puts("PASS: nonmodal move/resize, mouse release, Escape cancellation and capture-loss cleanup");
         std::puts("PASS: native resize message routing");
-        std::puts("PASS: dark caption colors accepted; native unowned window, taskbar-compatible style, explicit AppUserModelID copied");
+        std::puts("PASS: caption color support matches Windows build; native unowned window, taskbar-compatible style, explicit AppUserModelID copied");
         return true;
     }
     return false;
