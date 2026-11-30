@@ -4,15 +4,30 @@
 #include "panepagecontext.h"
 #include "panesettings.h"
 #include "controller.h"
+#include "pagelayoutmenu.h"
 #include <QLabel>
+#include <QMouseEvent>
 #include <QTemporaryDir>
 #include <QToolButton>
+
+namespace {
+class MediaStorageTestButton : public QToolButton {
+public:
+    using QToolButton::QToolButton;
+    QPointer<QAbstractButton> clone;
+protected:
+    void checkStateSet() override {
+        QToolButton::checkStateSet();
+        if(clone && !isChecked()) clone->setChecked(false);
+    }
+};
+}
 
 static void testMediaClone(QWidget *media) {
     using LayoutTest::require;
     auto regions=new QWidget(media);
     regions->resize(1200,260); regions->show();
-    auto storage=new QToolButton(media);
+    auto storage=new MediaStorageTestButton(media);
     storage->setObjectName("btnMediaToggleMediaLibraryVisibility"); storage->setCheckable(true);
     auto storageSlot=new QWidget(regions); storageSlot->setObjectName("frameMediaPageMediaStorage");
     storageSlot->resize(400,260);
@@ -21,6 +36,7 @@ static void testMediaClone(QWidget *media) {
     auto storageOptions=new QToolButton; storageOptions->setObjectName("btnOptions");
     (new QHBoxLayout(storageHeader))->addWidget(storageOptions);
     auto clone=new QToolButton(media);
+    storage->clone=clone; // Native state changes can close Clone independently of toggled().
     clone->setObjectName("btnMediaToggleCloneToolVisibility"); clone->setCheckable(true);
     auto slot=new QWidget(regions); slot->setObjectName("frameMediaPageCloneTool"); slot->resize(380,250);
     auto viewer=new QWidget(regions); viewer->setObjectName("frameMediaPageVideoPlayers"); viewer->show();
@@ -57,16 +73,94 @@ static void testMediaClone(QWidget *media) {
         storageSlot->setVisible(open);
         if(!open) clone->setChecked(false); // Closing Storage also closes docked Clone.
     });
+    int coupledClicks=0;
+    auto watchStorage=QObject::connect(storage,&QToolButton::clicked,slot,[&coupledClicks,clone,storage] {
+        // A delivered Storage click can close Clone even if it reports On.
+        if(clone->isChecked()) {
+            ++coupledClicks;
+            clone->setChecked(false);
+            storage->setChecked(true);
+        }
+    });
     QObject::connect(storage,&QToolButton::toggled,&metadataToggle,arrange);
     QObject::connect(clone,&QToolButton::toggled,&metadataToggle,arrange);
     storageSlot->hide(); storage->show(); clone->show(); slot->hide(); LayoutTest::settle();
 
+    auto storageHiddenIndependently=[&] {
+        return storageSlot->isHidden() && storage->isChecked() && !Unbound::NativeToggleState::checked(storage)
+            && storage->isEnabled() && storage->findChild<QWidget *>("unboundHiddenStorageIndicator");
+    };
+    require(clone->isChecked() && jobs->isVisible() && storageHiddenIndependently(),
+        "Startup did not restore docked Clone with Storage hidden");
+    clone->click(); LayoutTest::settle();
     clone->click(); require(storage->isChecked(),"Opening Clone did not open Storage");
     clone->click(); require(!storage->isChecked(),"Closing Clone left borrowed Storage open");
     storage->click(); clone->click(); clone->click();
     require(storage->isChecked(),"Closing Clone hid previously open Storage");
-    storage->click(); clone->click(); storage->click(); storage->click(); clone->click(); clone->click();
+    storage->click(); clone->click(); // Clone opened Storage.
+    int cloneChanges=0;
+    auto watchClone=QObject::connect(clone,&QAbstractButton::toggled,[&] { ++cloneChanges; });
+    auto sendMouse=[&](QEvent::Type type,const QPoint &point,Qt::MouseButton button,Qt::MouseButtons held) {
+        QMouseEvent event(type,point,storage->mapToGlobal(point),button,held,Qt::NoModifier);
+        QApplication::sendEvent(storage,&event);
+    };
+    auto clickStorage=[&] {
+        sendMouse(QEvent::MouseButtonPress,storage->rect().center(),Qt::LeftButton,Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease,storage->rect().center(),Qt::LeftButton,Qt::NoButton);
+    };
+    sendMouse(QEvent::MouseButtonPress,storage->rect().center(),Qt::LeftButton,Qt::LeftButton);
+    sendMouse(QEvent::MouseMove,QPoint(-10,-10),Qt::NoButton,Qt::LeftButton);
+    sendMouse(QEvent::MouseButtonRelease,QPoint(-10,-10),Qt::LeftButton,Qt::NoButton);
+    require(storage->isChecked() && storageSlot->isVisible() && jobs->isVisible(),"Cancelled Storage press changed the panels");
+    clickStorage();
+    LayoutTest::settle();
+    require(storageHiddenIndependently() && storageDivider->isHidden()
+        && slot->x()==0 && jobs->isVisible() && clone->isChecked() && cloneChanges==0 && coupledClicks==0,
+        "Hiding docked Storage closed Clone or kept the Storage column");
+    media->hide(); LayoutTest::settle(); media->show(); LayoutTest::settle();
+    require(storageHiddenIndependently() && jobs->isVisible() && cloneChanges==0,
+        "Returning to Media lost the independent Storage and Clone state");
+    auto layoutButton=header->findChild<QToolButton *>("resolvePaneUndockButton");
+    require(layoutButton,"Missing Clone layout button");
+    auto openMenu=[&] {
+        QContextMenuEvent event(QContextMenuEvent::Mouse,QPoint(2,2),layoutButton->mapToGlobal(QPoint(2,2)));
+        QApplication::sendEvent(layoutButton,&event); LayoutTest::settle();
+        auto menu=media->window()->findChild<Unbound::PageLayoutMenu *>("unboundLayoutMenu");
+        require(menu && menu->isVisible(),"Missing Media layout menu");
+        return menu;
+    };
+    auto menu=openMenu();
+    QString savedName,error;
+    QElapsedTimer settleLayout; settleLayout.start();
+    do { LayoutTest::settle(); error=menu->save(savedName); }
+    while(error==Unbound::LayoutCommandGate::busyMessage() && settleLayout.elapsed()<3500);
+    require(error.isEmpty(),qPrintable(error));
+    menu->dismiss();
+    clickStorage(); LayoutTest::settle();
+    require(storage->isChecked() && !storage->findChild<QWidget *>("unboundHiddenStorageIndicator")
+        && storageSlot->isVisible() && slot->x()==401 && jobs->isVisible() && cloneChanges==0 && coupledClicks==0,
+        "Showing docked Storage did not restore its slot on the first click");
+    menu=openMenu();
+    auto recalls=menu->findChildren<QAbstractButton *>("unboundLayoutRecall");
+    auto saved=std::find_if(recalls.begin(),recalls.end(),[&](auto b){return b->text()==savedName;});
+    require(saved!=recalls.end(),"Missing saved Clone layout");
+    (*saved)->click(); LayoutTest::settle();
+    require(storageHiddenIndependently() && jobs->isVisible() && cloneChanges==0,
+        "Recalling docked Clone with Storage hidden sent a native Clone close");
+    menu->dismiss();
+    for(auto type:{QEvent::KeyPress,QEvent::KeyRelease}) {
+        QKeyEvent space(type,Qt::Key_Space,Qt::NoModifier);
+        QApplication::sendEvent(storage,&space);
+    }
+    require(storageSlot->isVisible() && cloneChanges==0 && coupledClicks==0,"Space did not reveal only Storage");
+    LayoutTest::settle();
+    QObject::disconnect(watchClone);
+    clone->click();
     require(storage->isChecked(),"Closing Clone overrode the user's newer Storage choice");
+    clone->click(); clickStorage(); clone->click(); LayoutTest::settle();
+    require(!storage->isChecked() && storageSlot->isHidden() && !clone->isChecked(),
+        "Closing Clone reopened explicitly hidden docked Storage");
+    storage->click();
     storage->click(); clone->click(); LayoutTest::settle();
     auto undock=header->findChild<QToolButton *>("resolvePaneUndockButton");
     require(undock,"Clone Tool did not acquire its native header button");
@@ -94,8 +188,15 @@ static void testMediaClone(QWidget *media) {
         "Native resize reinstated the empty Storage column");
     // Dragging Clone's divider incrementally from its shifted position must keep
     // Storage collapsed and track the updated native bounds for restoration.
-    slot->setGeometry(0,0,400,250); cloneDivider->setGeometry(400,0,1,250); viewer->setGeometry(401,0,899,250);
-    LayoutTest::settle();
+    auto dragCloneDivider=[&](int width) {
+        const int viewerRight=viewer->geometry().right();
+        slot->resize(width,slot->height());
+        cloneDivider->move(slot->geometry().right()+1,cloneDivider->y());
+        const int left=cloneDivider->geometry().right()+1;
+        viewer->setGeometry(left,viewer->y(),viewerRight-left+1,viewer->height());
+        LayoutTest::settle();
+    };
+    dragCloneDivider(400);
     require(storageSlot->isHidden() && storageDivider->isHidden() && slot->geometry()==QRect(0,0,400,250)
         && cloneDivider->x()==400 && viewer->geometry()==QRect(401,0,899,250),
         "Incremental Clone divider drag reopened the empty Storage column");
@@ -104,6 +205,15 @@ static void testMediaClone(QWidget *media) {
             && storageSpace->nativeBounds(viewer)==QRect(862,0,438,250),
             "Incremental Clone divider drag corrupted native bounds");
     } else require(false,"Missing MediaStorageSpace after Clone divider drag");
+    dragCloneDivider(1000);
+    require(storageSlot->isHidden() && storageDivider->isHidden() && slot->geometry()==QRect(0,0,1000,250)
+        && cloneDivider->x()==1000 && viewer->geometry()==QRect(1001,0,299,250),
+        "Widening Clone into reclaimed space discarded the visible split");
+    floatStorage->click(); LayoutTest::settle();
+    require(storageSlot->isVisible() && slot->geometry()==QRect(461,0,380,250) && cloneDivider->x()==841
+        && viewer->geometry()==QRect(842,0,458,250),
+        "Redocking Storage after a wide Clone drag did not restore the native split");
+    floatStorage->click(); LayoutTest::settle();
     arrange(); LayoutTest::settle();
     metadataToggle.setChecked(true); LayoutTest::settle();
     {
@@ -135,6 +245,11 @@ static void testMediaClone(QWidget *media) {
         && storageSlot->isHidden() && storageDivider->isHidden() && slot->x()==0
         && storage->isChecked() && !Unbound::NativeToggleState::checked(storage),
         "Failed Storage docking recovery left the empty Storage column open");
+    dragCloneDivider(400);
+    require(storageSlot->isHidden() && storageDivider->isHidden() && slot->x()==0 && slot->width()==400
+        && cloneDivider->x()==400 && viewer->x()==401
+        && Unbound::MediaStorageSpace::forSlot(storageSlot)->nativeBounds(viewer).left()==403,
+        "Dragging Clone after failed Storage docking lost the split or reopened Storage");
     storageWidth=460; arrange(); LayoutTest::settle();
     floatStorage->click(); LayoutTest::settle();
     require(storageSlot->isVisible() && storageDivider->isVisible() && slot->x()==461
@@ -143,6 +258,7 @@ static void testMediaClone(QWidget *media) {
     clone->click(); LayoutTest::settle();
     require(storage->isChecked() && storageHeader->window()==media->window(),
         "Closing Clone hid explicitly redocked Storage");
+    QObject::disconnect(watchStorage);
     std::puts("PASS: Media Storage space reclamation with docked Clone, Metadata, resize and redocking");
 }
 
@@ -288,6 +404,8 @@ void testAuxiliaryPageContext() {
     }
     const QString metadataKey="Media/frameMediaPageMetadataWidget";
     PaneSettings seed;
+    require(seed.saveToggle("Media/frameMediaPageMediaStorage",false).isEmpty()
+        && seed.saveToggle("Media/frameMediaPageCloneTool",true).isEmpty(),"Could not seed independent Storage visibility");
     require(seed.saveFloating(metadataKey,true).isEmpty() && seed.saveToggle(metadataKey,false).isEmpty(),
         "Could not seed a floating Metadata panel with its docked sidebar collapsed");
     QWidget main; main.setObjectName("UiMainWindow"); main.resize(700,500);

@@ -143,10 +143,11 @@ delete empty hosts and compositors after docking.
 
 On Media, closing Clone Tool closes Storage if Clone opened it. Tearing off
 Clone keeps Storage available. An explicit Storage choice takes precedence.
-While Storage floats and Clone stays docked, keep the native Storage selector
-on, hide its empty column and divider, shift Clone left at its native width,
-and extend the viewer to meet it. Metadata measures the native allocation
-before this adjustment. Saved layouts retain the requested Storage visibility.
+Hiding or floating Storage leaves docked Clone and its jobs visible. Reclaim
+the Storage column and divider from measured geometry. For an explicit hide,
+keep Storage's native selector checked and dim it visually. Clearing its
+checked state closes Clone even with Qt signals blocked.
+Metadata measures the native allocation first. Layouts store the user's choice.
 
 Associate panes with their **logical page**, including named auxiliary pages in
 Dual Screen mode. A pane changing top-level owner or an auxiliary window closing

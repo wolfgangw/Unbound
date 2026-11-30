@@ -16,6 +16,7 @@
 #include <QThread>
 #include "mainwindowplacement.h"
 #include "sidebarfloatsession.h"
+#include "mediastorageselector.h"
 #include "panedecoration.h"
 #include "editviewers.h"
 #include "pagescopes.h"
@@ -56,6 +57,14 @@ public:
         m_commandGate.pending=[this] {return commandWorkPending();};
         m_mainPlacement.error = [this](const QString &message) { settingsError(message); };
         m_names = Catalogue::sidebarNames();
+        // Resolve can restore ordinary docked choices itself. Only this pair
+        // needs Unbound to replay it when Media's selectors become available.
+        const auto storageKey=settingsKey(mediaStorageName), cloneKey=settingsKey(mediaCloneName);
+        if(!m_settings.floating(storageKey) && !m_settings.floating(cloneKey)
+            && m_settings.hasToggle(storageKey) && !m_settings.toggle(storageKey) && m_settings.toggle(cloneKey)) {
+            m_pendingLayoutToggles.insert(mediaCloneName);
+            m_pendingLayoutToggles.insert(mediaStorageName);
+        }
         m_pageTransition.hasFloating=[this](const QString &page) {
             if(auto scopes=m_scopes.value(page); scopes && scopes->active())return true;
             if(page=="WStackPage_Conform" && m_viewers && m_viewers->hasFloating())return true;
@@ -473,6 +482,11 @@ private:
             if(name==mediaStorageName) {
                 m_storageOpenedForClone.clear();
                 if(checked) endStorageCollapse();
+                else if(toggle->isChecked() && independentDockedStorage(toggle)) {
+                    hideDockedStorage(toggle);
+                    m_pendingLayoutToggles.remove(name);
+                    return;
+                }
             }
             if(name==QLatin1String("frameMediaPageMetadataWidget") && session && session->active()) {
                 session->setMediaMetadataExpanded(toggle,checked);
@@ -485,7 +499,8 @@ private:
         for(bool checked:{false,true}) for(const auto &name:m_pendingLayoutToggles.values())
             if(name!=mediaStorageName && m_settings.toggle(settingsKey(name))==checked) restoreToggle(name);
         // Opening Clone can also open Storage. The recalled Storage choice wins.
-        if(m_pendingLayoutToggles.contains(mediaStorageName)) restoreToggle(mediaStorageName);
+        if(m_pendingLayoutToggles.contains(mediaStorageName) && !m_pendingLayoutToggles.contains(mediaCloneName))
+            restoreToggle(mediaStorageName);
         m_restoringToggles=false;
 
         if(m_layoutMenu && m_layoutMenu->page()==page) m_layoutMenu->finishRecall();
@@ -566,11 +581,9 @@ private:
             m_toggles[it.key()].append(button);
             m_watchedToggles.insert(button);
             if(it.key()==mediaCloneName) observeMediaClone(button);
-            if(it.key()==mediaStorageName) connect(button,&QAbstractButton::toggled,this,[this,button](bool open) {
-                if(!open && m_storageOpenedForClone==button) m_storageOpenedForClone.clear();
-                if(!open && m_deferredStorageCollapse.button()==button) endStorageCollapse();
-            });
+            if(it.key()==mediaStorageName) observeMediaStorage(button);
             connect(button,&QAbstractButton::clicked,this,[this,button,name=it.key()] {
+                if(name==mediaCloneName || name==mediaStorageName) rememberStorageAndClone(button);
                 if(name==QLatin1String("frameMediaPageMetadataWidget")) {
                     auto session=m_sessions.value(name);
                     if(session && session->mediaMetadataUpdating()) return;
@@ -588,6 +601,41 @@ private:
                 if (session->active() && preservesNativeLayout(it.key())) session->observeNativeToggle(button);
             break;
         }
+    }
+    void rememberStorageAndClone(QAbstractButton *button) {
+        if(m_restoringToggles) return;
+        for(const auto pane:{mediaStorageName,mediaCloneName})
+            if(auto selector=nativeToggle(button,pane))
+                settingsError(m_settings.saveToggle(settingsKey(pane),Unbound::NativeToggleState::checked(selector)));
+    }
+    bool independentDockedStorage(QAbstractButton *button) {
+        auto session=m_sessions.value(mediaStorageName);
+        auto slot=m_candidates.value(mediaStorageName);
+        if((session && session->active()) || !slot || nativeToggle(slot,mediaStorageName)!=button) return false;
+        if(m_storageSpace && m_storageSpace->hiddenDocked() && m_deferredStorageCollapse.button()==button) return true;
+        auto cloneSession=m_sessions.value(mediaCloneName);
+        auto clone=m_candidates.value(mediaCloneName);
+        return (!cloneSession || !cloneSession->active()) && clone && clone->isVisible() && slot->isVisible();
+    }
+    void hideDockedStorage(QAbstractButton *button) {
+        beginStorageCollapse(button);
+        if(m_storageSpace && m_storageSpace->hideDockedStorage()) m_storageOpenedForClone.clear();
+        else endStorageCollapse();
+    }
+    void observeMediaStorage(QAbstractButton *button) {
+        new Unbound::MediaStorageSelector(button,this,
+            [this,button] { return independentDockedStorage(button); },
+            [this,button] {
+                if(m_storageSpace && m_storageSpace->hiddenDocked()) endStorageCollapse();
+                else hideDockedStorage(button);
+                rememberStorageAndClone(button);
+                scheduleDiscovery();
+            });
+        connect(button,&QAbstractButton::toggled,this,[this,button](bool open) {
+            if(!open && m_storageOpenedForClone==button) m_storageOpenedForClone.clear();
+            if(m_deferredStorageCollapse.button()==button &&
+                (!open || (m_storageSpace && m_storageSpace->hiddenDocked()))) endStorageCollapse();
+        });
     }
     void observeMediaClone(QAbstractButton *clone)
     {
@@ -610,6 +658,7 @@ private:
                     beginStorageCollapse(m_storageBeforeClone);
             }
             m_storageBeforeClone.clear();
+            if(!open && m_storageSpace && m_storageSpace->hiddenDocked()) finishDeferredStorageCollapse();
             if(open || !m_storageOpenedForClone) return;
             auto session=m_sessions.value(mediaCloneName);
             if(session && session->active()) return; // Only the original slot closed.
@@ -651,9 +700,11 @@ private:
         if(!storage || !storage->isVisible() || !storage->isEnabled()) return;
         auto clone=nativeToggle(storage,mediaCloneName);
         if(!clone || clone->isChecked() || m_pendingLayoutToggles.contains(mediaCloneName)) return;
+        const bool dockedHidden=m_storageSpace && m_storageSpace->hiddenDocked();
         endStorageCollapse();
         auto session=m_sessions.value(mediaStorageName);
         if(session && session->active()) session->reclaimNativeSpace(storage);
+        else if(dockedHidden && storage->isChecked()) storage->click();
     }
     QAbstractButton *nativeToggle(QWidget *pane, const QString &name)
     {
