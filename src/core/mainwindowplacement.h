@@ -122,6 +122,7 @@ public:
             if(!request.value("maximized").toBool())queueNormalRestore(saved);
         }
         capture();
+        if(!m_restoreWork.pending && normalPlacementRestored) normalPlacementRestored();
     }
     void flush()
     {
@@ -209,7 +210,7 @@ private:
             && zoomed.value("qtFallback").toObject().value("screenIndex")==normal.value("qtFallback").toObject().value("screenIndex")) {
             auto rect=zoomed.value("normalRect").toObject();
             if(m_window->isMaximized()) rect=normal.value("normalRect").toObject();
-            else rect.insert("height",normal.value("normalRect").toObject().value("height"));
+            else rect.insert("height",qMax(rect.value("height").toInt(),normal.value("normalRect").toObject().value("height").toInt()));
             zoomed.insert("normalRect",rect);
         }
         if(m_window->isMaximized()) {

@@ -884,7 +884,7 @@ private:
         auto session = m_sessions.value(name);
         if (!session) {
             session = new Unbound::SidebarFloatSession(this);
-            if(Catalogue::find(name)->page==Catalogue::Page::Media)
+            if(const auto descriptor=Catalogue::find(name); descriptor && descriptor->page==Catalogue::Page::Media)
                 session->beforeDock=[this] { if(m_mediaHeight) m_mediaHeight->expand(); };
             session->setKeepAtop(m_settings.keepAtop(settingsKey(name)));
             session->setSavedGeometry(m_settings.geometry(settingsKey(name)));

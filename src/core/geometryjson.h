@@ -57,6 +57,7 @@ inline void useExpandedHeight(QJsonObject &saved,int height)
     if(height<=0 || saved.value("maximized").toBool() || saved.value("fullScreen").toBool()
         || !readRectangle(saved.value("clientRect"),client)) return;
     const int extra=height-client.height();
+    if(extra<=0) return;
     for(auto key:{"clientRect","normalClientRect","frameRect"}) {
         QRect r;
         if(readRectangle(saved.value(key),r)) {

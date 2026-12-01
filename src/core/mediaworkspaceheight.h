@@ -43,7 +43,7 @@ public:
             // A floating panel's selector cannot add docked workspace content.
             for(auto slot:m_regions->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) {
                 const auto pane=PaneCatalogue::find(slot->objectName(),m_page->objectName());
-                if(pane && pane->toggleNames().contains(b->objectName()) && floating(slot)) return;
+                if(pane && pane->toggleNames().contains(b->objectName()) && floating && floating(slot)) return;
             }
             m_pressed=b;
             expand();
@@ -77,7 +77,7 @@ public:
                 m_main->resize(m_main->width(),qMax(m_main->height(),m_expandedHeight));
         }
         m_expandedHeight=0;
-        expandedHeightChanged(0);
+        if(expandedHeightChanged) expandedHeightChanged(0);
     }
 private:
     bool emptyWorkspace() {
@@ -86,7 +86,7 @@ private:
         for(auto w:m_regions->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) {
             const auto name=w->objectName();
             if(w->isWindow() || MediaRowSpace::divider(w)) continue;
-            const bool out=floating(w);
+            const bool out=floating && floating(w);
             m_hasFloating|=out;
             if(name==QLatin1String("frameMediaPageVideoPlayers")) viewer=out;
             if(name==QLatin1String("frameMediaPageMediaPool")) pool=out;
@@ -102,7 +102,7 @@ private:
         if(!emptyWorkspace()) {
             if(m_expandedHeight) expand();
             QScopedValueRollback<bool> changing(m_changing,true);
-            if(m_rows && m_hasFloating) m_rows->reconcile(floating);
+            if(m_rows && m_hasFloating && floating) m_rows->reconcile(floating);
             else if(m_rows) m_rows->restore();
             return;
         }
@@ -110,10 +110,15 @@ private:
             QScopedValueRollback<bool> changing(m_changing,true);
             m_rows->restore();
         }
-        if(m_main->isMaximized() || m_main->isFullScreen() || !canShrink()) return;
+        if(m_main->isMaximized() || m_main->isFullScreen() || (canShrink && !canShrink())) return;
         if(m_expandedHeight) {
-            if(m_returnToCompact) m_main->resize(m_main->width(),m_main->height()-m_regions->height());
-            m_returnToCompact=false;
+            if(m_returnToCompact) {
+                m_returnToCompact=false;
+                if(m_regions->height()>0 && m_main->height()>m_regions->height()) {
+                    QScopedValueRollback<bool> changing(m_changing,true);
+                    m_main->resize(m_main->width(),m_main->height()-m_regions->height());
+                }
+            }
             return;
         }
         const int compact=m_main->height()-m_regions->height();
@@ -124,7 +129,7 @@ private:
         m_compactHeight=qMin(compact,m_minimumHeight);
         auto policy=m_stack->sizePolicy();
         m_verticalPolicy=policy.verticalPolicy();
-        expandedHeightChanged(m_expandedHeight);
+        if(expandedHeightChanged) expandedHeightChanged(m_expandedHeight);
         policy.setVerticalPolicy(QSizePolicy::Ignored);
         m_stack->setSizePolicy(policy);
         m_main->setMinimumHeight(m_compactHeight);

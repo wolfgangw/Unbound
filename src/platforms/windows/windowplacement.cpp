@@ -40,7 +40,7 @@ QByteArray saveWindowPlacement(QWidget *window, const QJsonArray &screens,int ex
             // Persist and restore the same native workspace coordinates;
             // never reconstruct this rectangle from QWidget frame margins.
             auto r=placement.rcNormalPosition;
-            if(expandedHeight>0 && !window->isMaximized() && !window->isMinimized() && !window->isFullScreen())
+            if(expandedHeight>window->height() && !window->isMaximized() && !window->isMinimized() && !window->isFullScreen())
                 r.bottom+=qRound((expandedHeight-window->height())*window->devicePixelRatioF());
             return QJsonDocument(QJsonObject{{"format","unbound-main-placement-1"},
                 {"qt",QString::fromLatin1(qt.toBase64())},{"screens",screens},

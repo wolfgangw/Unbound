@@ -188,6 +188,14 @@ static void testEmptyMediaWindow() {
     const auto qt=saved.contains("qtFallback") ? saved.value("qtFallback").toObject() : saved;
     require(qt.value("normalClientRect").toObject().value("height").toInt()==full.height(),
         "Compact Media presentation overwrote the expanded layout height");
+    // Manually stretching a compact Media window taller must never save a shorter height.
+    main.resize(full.width(),full.height()+40); LayoutTest::settle();
+    placement.refresh(); placement.flush();
+    const auto stretched=Unbound::placementJson(settings.geometry("MainWindow/WStackPage_Browse"));
+    const auto stretchedQt=stretched.contains("qtFallback") ? stretched.value("qtFallback").toObject() : stretched;
+    require(stretchedQt.value("normalClientRect").toObject().value("height").toInt()==full.height()+40,
+        "Expanded-height persistence shrank a manually stretched Media window");
+    main.resize(full.width(),compact); LayoutTest::settle();
     if(QGuiApplication::platformName()==QLatin1String("windows")) {
         main.showMaximized(); LayoutTest::settle();
         require(main.height()>compact && main.isMaximized(),"The empty Media window resisted maximizing");
@@ -198,6 +206,22 @@ static void testEmptyMediaWindow() {
     }
     stack->setCurrentWidget(other); LayoutTest::settle();
     require(main.size()==full && savedHeight==0,"Compact Media geometry leaked to another page");
+    // Entering an empty Media page for the first time (no saved placement) must still compact.
+    {
+        placement.attach(nullptr);
+        QTemporaryDir freshDir;
+        Unbound::PaneSettings freshSettings(freshDir.filePath("fresh.json"));
+        Unbound::MainWindowPlacement freshPlacement(freshSettings);
+        freshPlacement.attach(&main);
+        freshPlacement.normalPlacementRestored=[&] { height.schedule(); };
+        height.canShrink=[&] { return freshPlacement.canCompactMedia(); };
+        height.expandedHeightChanged=[&](int h) { savedHeight=h; freshPlacement.setExpandedHeight(h); };
+        stack->setCurrentWidget(media); LayoutTest::settle(); LayoutTest::settle();
+        require(main.height()==compact && savedHeight==full.height(),
+            "First visit to empty Media without saved placement failed to compact");
+        stack->setCurrentWidget(other); LayoutTest::settle();
+        height.canShrink={}; height.expandedHeightChanged={};
+    }
     std::puts("PASS: empty Media window shrinks to its chrome and expands for docked content and page departure");
 }
 
