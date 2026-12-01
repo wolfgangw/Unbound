@@ -6,9 +6,12 @@
 #include "panesettings.h"
 #include "controller.h"
 #include "pagelayoutmenu.h"
+#include "mediaworkspaceheight.h"
+#include "mainwindowplacement.h"
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
 
@@ -23,6 +26,179 @@ protected:
         if(clone && !isChecked()) clone->setChecked(false);
     }
 };
+}
+
+static void testMediaPlayers(QWidget *media) {
+    using LayoutTest::require;
+    QWidget viewer(media), audio(media);
+    viewer.setObjectName("frameMediaPageVideoPlayers"); viewer.resize(340,200);
+    audio.setObjectName("frameMediaPageAudioWidgets"); audio.resize(280,200);
+    auto videos=new QStackedWidget;
+    (new QVBoxLayout(&viewer))->addWidget(videos);
+    auto player=[&](QStackedWidget *stack,const char *name) {
+        auto widget=new QWidget;
+        widget->setObjectName(name);
+        auto bar=new QWidget; bar->setObjectName("framePlayerTime");
+        (new QVBoxLayout(widget))->addWidget(bar);
+        auto right=new QWidget; right->setObjectName("rightFrame");
+        (new QHBoxLayout(bar))->addWidget(right);
+        auto options=new QToolButton; options->setObjectName("btnOptions");
+        (new QHBoxLayout(right))->addWidget(options);
+        stack->addWidget(widget);
+        return widget;
+    };
+    auto source=player(videos,"widgetSourcePlayer");
+    auto alternate=player(videos,"widgetVTRPlayer");
+    auto audioLayout=new QVBoxLayout(&audio);
+    auto audioHeader=new QWidget; audioHeader->setObjectName("frameMediaPageAudioWidgetsTop");
+    auto options=new QToolButton; options->setObjectName("btnOptions");
+    (new QHBoxLayout(audioHeader))->addWidget(options); audioLayout->addWidget(audioHeader);
+    auto waveformButton=new QToolButton; waveformButton->setObjectName("btnMediaToggleAudioWaveformPlayerVisibility");
+    audioLayout->addWidget(waveformButton);
+    auto audioModes=new QStackedWidget; audioLayout->addWidget(audioModes);
+    auto meters=new QWidget; audioModes->addWidget(meters);
+    auto waveform=player(audioModes,"widgetWFMPlayer");
+    QObject::connect(waveformButton,&QToolButton::clicked,audioModes,[=] { audioModes->setCurrentWidget(waveform); });
+    QToolButton audioToggle(media);
+    audioToggle.setObjectName("btnMediaToggleAudioPanelVisibility"); audioToggle.setCheckable(true);
+    QObject::connect(&audioToggle,&QToolButton::toggled,&audio,&QWidget::setVisible);
+    viewer.show(); audio.hide(); audioToggle.show();
+    auto viewerFloating=[&] { return videos->window()->objectName()=="unboundFloating_frameMediaPageVideoPlayers"; };
+    auto audioFloating=[&] { return audioModes->window()->objectName()=="unboundFloating_frameMediaPageAudioWidgets"; };
+    QElapsedTimer restore; restore.start();
+    while((!viewerFloating() || !audioFloating()) && restore.elapsed()<3500) LayoutTest::settle();
+    require(viewerFloating() && audioFloating() && !audioToggle.isChecked() && audio.isHidden(),
+        "Media Viewer and initially closed Audio did not restore into separate hosts");
+    auto button=[](QWidget *header) { return header->findChild<QToolButton *>("resolvePaneUndockButton"); };
+    require(button(source) && button(alternate) && button(audioHeader) && !button(waveform),
+        "Media decoration missed a player header or decorated the waveform as a second Viewer");
+    waveformButton->click(); LayoutTest::settle();
+    require(waveform->isVisible() && !meters->isVisible() && source->isVisible(),
+        "Floating Audio's waveform disrupted the active Media Viewer");
+    media->hide(); LayoutTest::settle();
+    require(!videos->window()->isVisible() && !audioModes->window()->isVisible(),"Media players survived page departure visibly");
+    media->show(); LayoutTest::settle();
+    require(waveform->isVisible() && source->isVisible(),"Page return lost a player or changed the Audio mode");
+    videos->setCurrentWidget(alternate);
+    button(alternate)->click(); LayoutTest::settle();
+    require(videos->parentWidget()==&viewer && videos->currentWidget()==alternate && waveform->isVisible() && audioFloating(),
+        "Docking from the alternate viewer changed a native player selection or docked Audio");
+    button(alternate)->click(); LayoutTest::settle();
+    button(audioHeader)->click(); LayoutTest::settle();
+    require(viewerFloating() && audio.layout()==audioLayout && audioToggle.isChecked() && waveform->isVisible(),
+        "Docking Audio did not restore its selector, layout or waveform independently");
+    button(alternate)->click(); LayoutTest::settle();
+    require(videos->parentWidget()==&viewer && waveform->isVisible(),"Media Viewer did not return to its original slot");
+    std::puts("PASS: independent Media Viewer and Audio hosts, native player stacks, mode controls, page return and docking");
+}
+
+static void testMediaRows() {
+    using LayoutTest::require;
+    QWidget regions;
+    regions.resize(800,600);
+    QWidget upper(&regions),lower(&regions),divider(&regions);
+    divider.setObjectName("row_Splitter");
+    const QRect a(0,0,800,400),b(0,401,800,199),seam(0,398,800,6);
+    upper.setGeometry(a); lower.setGeometry(b); divider.setGeometry(seam);
+    regions.show(); LayoutTest::settle();
+    Unbound::MediaRowSpace rows(&regions);
+    QWidget *out=&lower;
+    auto apply=[&] { rows.reconcile([&](QWidget *w){return w==out;}); };
+    apply(); apply();
+    require(upper.geometry()==regions.rect() && !regions.rect().intersects(lower.geometry())
+        && !regions.rect().intersects(divider.geometry()),"Floating lower row left its placeholder or divider in the workspace");
+    out=&upper; apply();
+    require(lower.geometry()==regions.rect() && !regions.rect().intersects(upper.geometry()),
+        "Docking the lower panel while the upper floats did not reverse the allocation");
+    out=nullptr; apply();
+    require(upper.geometry()==a && lower.geometry()==b && divider.geometry()==seam,"Docking both lost the native split");
+    QWidget adjacent(&regions),columnDivider(&regions);
+    upper.resize(300,400); adjacent.setGeometry(301,0,499,400); adjacent.show();
+    const QRect columnHandle(298,0,6,b.top());
+    columnDivider.setObjectName("column_Splitter"); columnDivider.setGeometry(columnHandle); columnDivider.show();
+    out=&lower; apply();
+    require(upper.height()==600 && adjacent.height()==600 && columnDivider.height()==600,
+        "A row with two docked siblings did not share the reclaimed space");
+    out=nullptr; apply();
+    require(columnDivider.geometry()==columnHandle && lower.geometry()==b,
+        "Dock all lost the column handle's native overlap with the row divider");
+    out=&lower; apply();
+    require(upper.height()==600 && adjacent.height()==600 && !regions.rect().intersects(lower.geometry()),
+        "Restoring the floating lower row after docking all left its placeholder visible");
+    QWidget obstruction(&regions); obstruction.setGeometry(500,100,200,450); obstruction.show(); apply();
+    require(upper.height()==400 && adjacent.height()==400 && lower.geometry()==b,
+        "Reclamation overlapped an occupied region");
+    std::puts("PASS: empty Media rows transfer their measured space in either direction and restore the native split");
+}
+
+static void testEmptyMediaWindow() {
+    using LayoutTest::require;
+    QWidget main;
+    auto stack=new QStackedWidget;
+    stack->setObjectName("widgetStack_Panel");
+    (new QVBoxLayout(&main))->addWidget(stack);
+    auto media=new QWidget;
+    media->setObjectName("WStackPage_Browse");
+    stack->addWidget(media);
+    auto other=new QWidget;
+    other->setObjectName("WStackPage_Conform");
+    other->setMinimumHeight(480); stack->addWidget(other);
+    auto layout=new QVBoxLayout(media);
+    auto bar=new QWidget; bar->setObjectName("frameMediaTopBarLeft");
+    auto selector=new QToolButton; selector->setObjectName("btnMediaToggleCloneToolVisibility");
+    (new QHBoxLayout(bar))->addWidget(selector); layout->addWidget(bar);
+    auto regions=new QWidget; layout->addWidget(regions,1);
+    QWidget viewer(regions),pool(regions),capture(regions),metadata(regions);
+    metadata.setObjectName("frameMediaPageMetadataWidget");
+    auto metadataSelector=new QToolButton(bar);
+    metadataSelector->setObjectName("btnMediaToggleMetadataVisibility");
+    bar->layout()->addWidget(metadataSelector);
+    viewer.setObjectName("frameMediaPageVideoPlayers"); pool.setObjectName("frameMediaPageMediaPool");
+    capture.hide();
+    main.setMinimumHeight(520); main.resize(800,650); main.show(); LayoutTest::settle();
+    const auto full=main.size();
+    const int compact=full.height()-regions->height();
+    const auto originalPolicy=stack->sizePolicy();
+    int savedHeight=0;
+    bool poolOut=false;
+    QTemporaryDir dir;
+    Unbound::PaneSettings settings(dir.filePath("main.json"));
+    Unbound::MainWindowPlacement placement(settings);
+    placement.attach(&main);
+    Unbound::MediaWorkspaceHeight height(regions,stack,media,nullptr);
+    height.canShrink=[&] { return placement.canCompactMedia(); };
+    placement.normalPlacementRestored=[&] { height.schedule(); };
+    height.floating=[&](QWidget *w) { return w==&viewer || w==&metadata || (w==&pool && poolOut); };
+    height.expandedHeightChanged=[&](int h) { savedHeight=h; placement.setExpandedHeight(h); };
+    QObject::connect(selector,&QToolButton::clicked,&capture,[&] { if(regions->height()>0) capture.show(); });
+    height.schedule(); LayoutTest::settle();
+    require(main.size()==full,"Media shrank with the Pool still docked");
+    poolOut=true; height.schedule(); LayoutTest::settle();
+    require(main.height()==compact && main.width()==full.width() && savedHeight==full.height(),
+        "Empty Media workspace failed to release desktop height");
+    metadataSelector->click();
+    require(main.height()==compact,"A floating sidebar's selector expanded the workspace during measurement");
+    selector->click(); LayoutTest::settle();
+    require(main.size()==full && main.minimumHeight()==520 && stack->sizePolicy()==originalPolicy && savedHeight==0,
+        "Opening a native Media panel failed to restore the workspace and its constraints");
+    capture.hide(); LayoutTest::settle();
+    require(main.height()==compact,"Closing the last native Media panel failed to shrink main");
+    placement.refresh(); placement.flush();
+    const auto saved=Unbound::placementJson(settings.geometry("MainWindow/WStackPage_Browse"));
+    const auto qt=saved.contains("qtFallback") ? saved.value("qtFallback").toObject() : saved;
+    require(qt.value("normalClientRect").toObject().value("height").toInt()==full.height(),
+        "Compact Media presentation overwrote the expanded layout height");
+    if(QGuiApplication::platformName()==QLatin1String("windows")) {
+        main.showMaximized(); LayoutTest::settle();
+        require(main.height()>compact && main.isMaximized(),"The empty Media window resisted maximizing");
+        main.showNormal(); LayoutTest::settle();
+        selector->click(); LayoutTest::settle();
+        require(main.height()==full.height(),"Maximizing a compact Media window lost its expanded height");
+        capture.hide(); LayoutTest::settle();
+    }
+    stack->setCurrentWidget(other); LayoutTest::settle();
+    require(main.size()==full && savedHeight==0,"Compact Media geometry leaked to another page");
+    std::puts("PASS: empty Media window shrinks to its chrome and expands for docked content and page departure");
 }
 
 static void testMediaClone(QWidget *media) {
@@ -340,6 +516,8 @@ static void testMediaClone(QWidget *media) {
 void testHostLifecycle() {
     using namespace Unbound;
     using LayoutTest::require;
+    testMediaRows();
+    testEmptyMediaWindow();
     for(bool retained:{false,true}) {
         QWidget page; page.setObjectName("WStackPage_Color");
         auto pageLayout=new QVBoxLayout(&page);
@@ -447,6 +625,10 @@ void testAuxiliaryPageContext() {
             allocation.setExpanded(false);
             require(demand.isChecked() && slot.isHidden() && viewer.width()==640,
                 "Live Media Metadata retained its native sidebar allocation");
+            demand.setChecked(false); // Another native toolbar action closes the sidebar during recall.
+            LayoutTest::settle();
+            require(demand.isChecked() && slot.isHidden() && viewer.width()==640,
+                "Restoring native Metadata delivery after an external close reinstated the sidebar");
             const int changes=selectionChanges;
             arrange(); LayoutTest::settle();
             require(slot.isHidden() && viewer.width()==640 && selectionChanges==changes,
@@ -479,6 +661,9 @@ void testAuxiliaryPageContext() {
     }
     const QString metadataKey="Media/frameMediaPageMetadataWidget";
     PaneSettings seed;
+    require(seed.saveFloating("Media/frameMediaPageVideoPlayers",true).isEmpty()
+        && seed.saveFloating("Media/frameMediaPageAudioWidgets",true).isEmpty()
+        && seed.saveToggle("Media/frameMediaPageAudioWidgets",false).isEmpty(),"Could not seed floating Media players");
     require(seed.saveToggle("Media/frameMediaPageMediaStorage",false).isEmpty()
         && seed.saveToggle("Media/frameMediaPageCloneTool",true).isEmpty(),"Could not seed independent Storage visibility");
     require(seed.saveFloating(metadataKey,true).isEmpty() && seed.saveToggle(metadataKey,false).isEmpty(),
@@ -546,6 +731,7 @@ void testAuxiliaryPageContext() {
         && header->window()->objectName()=="unboundFloating_frameMediaPageMetadataWidget",
         "Manual Media Metadata detachment left the native sidebar open");
     std::puts("PASS: Media Metadata reclaims its sidebar on startup and manual detachment, and restores it on docking");
+    testMediaPlayers(media);
     testMediaClone(media);
     delete qApp->findChild<QObject *>("UnboundPaneController");
     if(previous.isNull())qunsetenv("UNBOUND_SETTINGS_FILE");else qputenv("UNBOUND_SETTINGS_FILE",previous);

@@ -479,7 +479,8 @@ private:
                 auto layout=static_cast<QBoxLayout *>(header->layout());
                 auto b=makeButton(header);
                 layout->insertWidget(entry.second ? layout->indexOf(entry.second) : layout->count(),b,0,Qt::AlignVCenter); b->show();
-                if ((header->objectName()==QLatin1String("frameOptions")
+                if ((paneDescriptor && paneDescriptor->header==PaneCatalogue::Header::MediaViewer)
+                    || (header->objectName()==QLatin1String("frameOptions")
                         && header->parentWidget()->objectName()==QLatin1String("frameMixerMeterTitle"))
                     || (header->objectName()==QLatin1String("rightFrame")
                         && header->parentWidget()->objectName()==QLatin1String("m_NGHeaderFrame"))

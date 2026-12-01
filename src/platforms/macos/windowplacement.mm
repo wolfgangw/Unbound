@@ -62,7 +62,7 @@ bool restoreWindowPlacement(QWidget *window,const QJsonObject &document,const QJ
     if (maximized) window->setWindowState(window->windowState()|Qt::WindowMaximized);
     return true;
 }
-QByteArray saveWindowPlacement(QWidget *window,const QJsonArray &)
+QByteArray saveWindowPlacement(QWidget *window,const QJsonArray &,int expandedHeight)
 {
     auto saved=qtGeometryJson(window->saveGeometry());
     if (auto native=nativeWindow(window); native && hasPrimaryScreen()) {
@@ -73,6 +73,7 @@ QByteArray saveWindowPlacement(QWidget *window,const QJsonArray &)
         if (!window->isMaximized() && !window->isFullScreen())
             saved.insert("normalClientRect",rectangleJson(client));
     }
+    useExpandedHeight(saved,expandedHeight);
     return qtGeometryBytes(saved);
 }
 bool windowPlacementEligible(QWidget *window)

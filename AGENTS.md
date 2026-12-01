@@ -35,7 +35,7 @@ Intel Mac operation remains unvalidated and is offered for community testing.
 
 | Page | Supported content |
 | --- | --- |
-| Media | Media Storage, Clone Tool, Media Pool, Inspector, Metadata and floating Video Scopes |
+| Media | Media Storage, Clone Tool, Viewer, Audio, Media Pool, Inspector, Metadata and floating Video Scopes |
 | Edit | Media Pool, Effects, Sound Library, Keyframe Editor, Edit Index, Inspector, Metadata, Mixer, Source and Program viewers, floating Video Scopes |
 | Color | Nodes, Gallery, LUTs, Media Pool, Effects, Timeline, Clips, Viewer and lower Color controls |
 | Fairlight | Media Pool, Effects, Index, Groups, Sound Library, ADR, Mixer, Metadata and Inspector. Meters are excluded. |
@@ -149,6 +149,18 @@ keep Storage's native selector checked and dim it visually. Clearing its
 checked state closes Clone even with Qt signals blocked.
 Metadata measures the native allocation first. Layouts store the user's choice.
 
+On a windowed Media page with Viewer and Media Pool floating and no visible
+docked content, shrink main vertically to its measured chrome. Restore height
+and native constraints for docking, page departure and layout recall. Persist
+the expanded height with the current position and width.
+For adjacent Media rows with matching horizontal coverage, give a fully
+floating row and its divider to the docked row. Preserve Resolve's measured
+split for redocking and use native bounds when Metadata measures its sidebar.
+
+Float Media's video player stack as one Viewer. Audio keeps its meters,
+waveform player and mode buttons together. Only the Audio panel visibility
+selector participates in layout recall; Resolve owns the meter/waveform choice.
+
 Associate panes with their **logical page**, including named auxiliary pages in
 Dual Screen mode. A pane changing top-level owner or an auxiliary window closing
 does not by itself mean the user left the page. Follow the Edit players container
@@ -257,7 +269,7 @@ before QWidget propagation. Native focus selects the subcontrol and transport.
 Bind before first show and stop before docking. Yield to popups, dialogs and
 newer focus. Never forward keys or synthesize clicks.
 
-Enable the bridge for Media Pool on supported pages, Edit Keyframe Editor, both
+Enable the bridge for Media Pool on supported pages, Media Viewer and Audio, Edit Keyframe Editor, both
 Edit viewers (including floating Program with docked Source), Color Nodes,
 Gallery, Timeline and Keyframes, and Edit/Fairlight Sound Library. Local text
 editing alone does not require it.

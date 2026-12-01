@@ -75,6 +75,7 @@ public:
     std::function<void(const QString &)> report;
     std::function<void(const QByteArray &)> geometrySaved;
     std::function<void()> userDocked;
+    std::function<void()> beforeDock;
     std::function<void()> dockingFailed;
     std::function<void()> dockingSucceeded;
     void setColorToolTray(ColorToolTray *tray) { m_colorToolTray=tray; }
@@ -110,6 +111,7 @@ public:
     QString dock()
     {
         if (!active() || m_restoring) return QString();
+        if(beforeDock) beforeDock();
         const auto slot=m_slot, root=m_root;
         const auto label=m_host->windowTitle();
         const bool splitter=bool(m_splitter), native=bool(m_nativeLayout);

@@ -17,6 +17,7 @@
 #include "mainwindowplacement.h"
 #include "sidebarfloatsession.h"
 #include "mediastorageselector.h"
+#include "mediaworkspaceheight.h"
 #include "panedecoration.h"
 #include "editviewers.h"
 #include "pagescopes.h"
@@ -56,6 +57,7 @@ public:
         setObjectName(QStringLiteral("UnboundPaneController"));
         m_commandGate.pending=[this] {return commandWorkPending();};
         m_mainPlacement.error = [this](const QString &message) { settingsError(message); };
+        m_mainPlacement.normalPlacementRestored=[this] { if(m_mediaHeight) m_mediaHeight->schedule(); };
         m_names = Catalogue::sidebarNames();
         // Resolve can restore ordinary docked choices itself. Only this pair
         // needs Unbound to replay it when Media's selectors become available.
@@ -92,6 +94,7 @@ public:
     ~Controller() override
     {
         if(qApp) qApp->removeEventFilter(this);
+        if(m_mediaHeight) { m_mediaHeight->expand(); delete m_mediaHeight.data(); }
         endStorageCollapse();
         delete m_layoutMenu.data();
         delete m_colorTray.data();
@@ -408,6 +411,7 @@ private:
         Unbound::LayoutTransitionRecall transition(m_window,page,[page](const QString &reason) {
             Unbound::LayoutRestorePolicy::presentationEnded(page,reason);
         },m_layoutMenu);
+        if(page=="WStackPage_Browse" && m_mediaHeight) m_mediaHeight->expand();
         Unbound::LayoutRestorePolicy::PlaybackRecall playbackRecall(m_colorPlayback);
         const auto outgoingClips=m_sessions.value("m_pLightBox");
         m_colorPlayback=Unbound::LayoutRestorePolicy::pauseForRecall(m_window,page,
@@ -555,6 +559,21 @@ private:
             m_pageTransition.attach(m_window);
         }
         const auto name=widget->objectName();
+        if(name=="frameMediaPageWidgetsContainer" && !m_mediaHeight) {
+            auto stack=m_window->findChild<QStackedWidget *>("widgetStack_Panel");
+            auto page=widget->parentWidget();
+            while(page && page->objectName()!="WStackPage_Browse") page=page->parentWidget();
+            if(stack && page && stack->indexOf(page)>=0) {
+                m_mediaHeight=new Unbound::MediaWorkspaceHeight(widget,stack,page,this);
+                m_mediaHeight->floating=[this](QWidget *slot) {
+                    auto session=m_sessions.value(slot->objectName());
+                    return session && session->active() && m_candidates.value(slot->objectName())==slot;
+                };
+                m_mediaHeight->canShrink=[this] { return m_mainPlacement.canCompactMedia(); };
+                m_mediaHeight->expandedHeightChanged=[this](int height) { m_mainPlacement.setExpandedHeight(height); };
+                connect(widget,&QObject::destroyed,m_mediaHeight,&QObject::deleteLater);
+            }
+        }
         if(name=="frameEditPageVideoPlayers") m_editPlayers=widget;
         if (!Catalogue::pageForRoot(name).isEmpty() && !m_pages.contains(widget)) {
             m_pages.insert(widget);
@@ -576,6 +595,7 @@ private:
         }
         auto button=qobject_cast<QAbstractButton *>(widget);
         if (!button || m_watchedToggles.contains(button)) return;
+        if(m_mediaHeight) m_mediaHeight->observeSelector(button);
         for (auto it=m_names.cbegin();it!=m_names.cend();++it) {
             if (!matchesNativeToggle(it.key(),name)) continue;
             m_toggles[it.key()].append(button);
@@ -864,6 +884,8 @@ private:
         auto session = m_sessions.value(name);
         if (!session) {
             session = new Unbound::SidebarFloatSession(this);
+            if(Catalogue::find(name)->page==Catalogue::Page::Media)
+                session->beforeDock=[this] { if(m_mediaHeight) m_mediaHeight->expand(); };
             session->setKeepAtop(m_settings.keepAtop(settingsKey(name)));
             session->setSavedGeometry(m_settings.geometry(settingsKey(name)));
             session->geometrySaved = [this, name](const QByteArray &geometry) {
@@ -1138,6 +1160,7 @@ private:
         restoreColorToggles();
         restoreLayoutToggles();
         finishDeferredStorageCollapse();
+        if(m_mediaHeight) m_mediaHeight->schedule();
         if(!pendingColorPanes()) {
             restoreDeferredLightbox();
             if(auto clips=m_sessions.value("m_pLightBox")) clips->suspendClipsMode(false);
@@ -1174,6 +1197,7 @@ private:
     QPointer<QAbstractButton> m_storageBeforeClone, m_storageOpenedForClone;
     Unbound::NativeToggleState m_deferredStorageCollapse;
     QPointer<Unbound::MediaStorageSpace> m_storageSpace;
+    QPointer<Unbound::MediaWorkspaceHeight> m_mediaHeight;
     QSet<QString> m_activationRequested;
     QSet<QString> m_initializingNative;
     QSet<QString> m_restoreAttempted;

@@ -49,6 +49,22 @@ inline QByteArray qtGeometryBytes(const QJsonObject &o)
         <<quint8(o.value("fullScreen").toBool()?4:0)<<qint32(qMax(0,o.value("screenWidth").toInt()))<<client;
     return bytes;
 }
+// A compact Media window saves the position and width the user actually chose,
+// with the height that will be restored when docked content needs it.
+inline void useExpandedHeight(QJsonObject &saved,int height)
+{
+    QRect client;
+    if(height<=0 || saved.value("maximized").toBool() || saved.value("fullScreen").toBool()
+        || !readRectangle(saved.value("clientRect"),client)) return;
+    const int extra=height-client.height();
+    for(auto key:{"clientRect","normalClientRect","frameRect"}) {
+        QRect r;
+        if(readRectangle(saved.value(key),r)) {
+            r.setHeight(r.height()+extra);
+            saved.insert(key,rectangleJson(r));
+        }
+    }
+}
 inline QJsonObject placementJson(const QByteArray &bytes)
 {
     const auto old=QJsonDocument::fromJson(bytes).object();

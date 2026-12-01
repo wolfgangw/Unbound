@@ -11,6 +11,7 @@
 #include <utility>
 #include "nativetogglestate.h"
 #include "mediastoragespace.h"
+#include "mediarowspace.h"
 #include "windowinteraction.h"
 
 namespace Unbound {
@@ -25,6 +26,9 @@ public:
         if(m_main!=m_page) m_main->installEventFilter(this);
         connect(button,&QAbstractButton::clicked,this,[this] {
             if(!m_changing) setExpanded(m_reclaimed);
+        });
+        connect(button,&QAbstractButton::toggled,this,[this](bool on) {
+            if(!on && m_reclaimed && !m_changing) queueMeasure();
         });
     }
     ~MediaMetadataSpace() override {
@@ -60,15 +64,22 @@ private:
         return m_page && m_page->isVisible() && m_slot && m_slot->parentWidget()
             && m_button && m_button->isVisible() && m_button->isEnabled();
     }
+    QRect nativeBounds(QWidget *w) const {
+        const auto bounds=w->geometry();
+        return m_rows ? m_rows->nativeBounds(w,bounds) : bounds;
+    }
     void restoreRegions(bool restoreBounds=true) {
         if(m_regions.isEmpty() && !m_parent) return;
+        // A native selector change may already have closed the sidebar while
+        // recalling other panes. Its closed allocation is now the baseline.
+        restoreBounds=restoreBounds && m_button && m_button->isChecked();
         MediaStorageSpace::NativeAllocation allocation(m_slot);
         const auto regions=std::move(m_regions);
         m_regions.clear();
         for(const auto &r:regions) if(auto w=r.widget.data()) {
             w->removeEventFilter(this);
             if(!restoreBounds || w->parentWidget()!=m_parent) continue;
-            if(!r.openHidden && w->geometry()==r.closed && r.open!=r.closed) w->setGeometry(r.open);
+            if(!r.openHidden && nativeBounds(w)==r.closed && r.open!=r.closed) w->setGeometry(r.open);
             if(r.openHidden!=r.closedHidden && w->isHidden()==r.closedHidden) w->setVisible(!r.openHidden);
         }
         if(m_parent && m_parent!=m_page && m_parent!=m_main) m_parent->removeEventFilter(this);
@@ -92,11 +103,12 @@ private:
         if(!available() || m_button->isChecked()) return;
         m_intent.begin(m_button);
         m_parent=m_slot->parentWidget();
+        m_rows=MediaRowSpace::forSlot(m_slot);
         m_parentSize=m_parent->size();
         QPointer<QLayout> layout=m_parent->layout();
         if(layout) layout->activate();
         for(auto w:m_parent->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly))
-            if(!w->isWindow()) m_regions.append({w,w->geometry(),{},w->isHidden(),true});
+            if(!w->isWindow()) m_regions.append({w,nativeBounds(w),{},w->isHidden(),true});
         // Opening the selector for data briefly reinstates the dock allocation.
         // Keep that intermediate layout out of the page's paint on release.
         const QPointer<QWidget> surface=m_parent;
@@ -105,7 +117,7 @@ private:
         m_button->click();
         if(layout) layout->activate();
         for(auto &r:m_regions) if(auto w=r.widget.data()) {
-            r.open=w->geometry();
+            r.open=nativeBounds(w);
             r.openHidden=w->isHidden();
         }
         applyClosed();
@@ -121,7 +133,7 @@ private:
         for(const auto &r:m_regions) if(auto w=r.widget.data()) {
             if(w->parentWidget()!=m_parent) continue;
             if(r.closedHidden!=r.openHidden && w->isHidden()!=r.closedHidden) w->setVisible(!r.closedHidden);
-            if(!layout && !r.closedHidden && r.closed!=r.open && w->geometry()!=r.closed) w->setGeometry(r.closed);
+            if(!layout && !r.closedHidden && r.closed!=r.open && nativeBounds(w)!=r.closed) w->setGeometry(r.closed);
         }
         if(layout) layout->activate();
     }
@@ -138,7 +150,8 @@ private:
                 auto storage=MediaStorageSpace::forSlot(m_slot);
                 for(const auto &r:m_regions) if(auto w=r.widget.data()) {
                     const bool hidden=storage ? storage->nativeHidden(w) : w->isHidden();
-                    const QRect bounds=storage ? storage->nativeBounds(w) : w->geometry();
+                    auto bounds=storage ? storage->nativeBounds(w) : w->geometry();
+                    if(m_rows) bounds=m_rows->nativeBounds(w,bounds);
                     const bool managed=m_parent->layout()!=nullptr;
                     const bool closed=hidden==r.closedHidden && (hidden || managed || bounds==r.closed);
                     const bool open=hidden==r.openHidden && (hidden || managed || bounds==r.open);
@@ -177,6 +190,7 @@ private:
         return false;
     }
     QPointer<QWidget> m_slot,m_page,m_parent,m_main;
+    QPointer<MediaRowSpace> m_rows;
     QPointer<QAbstractButton> m_button;
     QSize m_parentSize;
     QVector<Region> m_regions;

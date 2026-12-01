@@ -30,6 +30,15 @@ public:
         if (m_window) m_window->removeEventFilter(this);
     }
     std::function<void(const QString &)> error;
+    bool canCompactMedia() const {
+        return m_page==QLatin1String("WStackPage_Browse") && eligible() && !m_applying && !m_restoreWork.pending;
+    }
+    void setExpandedHeight(int height) {
+        if(height>0 && m_window) m_compactNormal=savePlacement();
+        m_expandedHeight=height;
+        if(!height && m_window && !m_window->isMaximized()) m_compactNormal.clear();
+    }
+    std::function<void()> normalPlacementRestored;
     void attach(QWidget *window)
     {
         if (m_window == window && m_stack) return;
@@ -77,7 +86,7 @@ public:
         const auto name=page ? page->objectName() : QString();
         if (!name.startsWith(QLatin1String("WStackPage_")) || !page->isVisible()) return;
         if (name == m_page) { capture(); return; }
-        flush(); m_save.stop(); m_page=name; m_last.clear();
+        flush(); m_save.stop(); m_page=name; m_last.clear(); m_compactNormal.clear();
         cancelNormalRestore();
         const auto saved=m_settings.geometry(key());
         m_applying=true;
@@ -171,7 +180,10 @@ private:
             // The native backend owns frame coordinates and minimum handling.
             // Unsupported/native-desktop mismatches keep the earlier fallback.
             Platform::restoreWindowPlacement(m_window,document,screenSignature());
-            m_applying=false; capture();
+            m_applying=false;
+            if(!m_expandedHeight) m_compactNormal.clear();
+            capture();
+            if(normalPlacementRestored) normalPlacementRestored();
         });
     }
     static QJsonArray screenSignature()
@@ -185,7 +197,29 @@ private:
     }
     QByteArray savePlacement() const
     {
-        return Platform::saveWindowPlacement(m_window, screenSignature());
+        const auto actual=Platform::saveWindowPlacement(m_window,screenSignature(),m_expandedHeight);
+        // Maximizing a compact shell makes the OS remember its short restore
+        // rectangle. Keep the last measured expanded normal rectangle through
+        // zoom, including a layout save or shutdown while zoomed.
+        if(m_compactNormal.isEmpty() || (!m_expandedHeight && !m_window->isMaximized())) return actual;
+        auto zoomed=placementJson(actual);
+        const auto normal=placementJson(m_compactNormal);
+        if(normal.isEmpty()) return actual;
+        if(zoomed.contains("normalRect") && zoomed.value("monitors")==normal.value("monitors")
+            && zoomed.value("qtFallback").toObject().value("screenIndex")==normal.value("qtFallback").toObject().value("screenIndex")) {
+            auto rect=zoomed.value("normalRect").toObject();
+            if(m_window->isMaximized()) rect=normal.value("normalRect").toObject();
+            else rect.insert("height",normal.value("normalRect").toObject().value("height"));
+            zoomed.insert("normalRect",rect);
+        }
+        if(m_window->isMaximized()) {
+            if(zoomed.contains("qtFallback")) {
+                auto fallback=zoomed.value("qtFallback").toObject();
+                fallback.insert("normalClientRect",normal.value("qtFallback").toObject().value("normalClientRect"));
+                zoomed.insert("qtFallback",fallback);
+            } else zoomed.insert("normalClientRect",normal.value("normalClientRect"));
+        }
+        return placementBytes(zoomed);
     }
     QString key() const { return QStringLiteral("MainWindow/")+m_page; }
     bool eligible() const
@@ -202,6 +236,10 @@ private:
         if (m_applying || m_page.isEmpty() || !eligible() || !m_stack || !m_stack->currentWidget()
             || m_stack->currentWidget()->objectName()!=m_page) return;
         const auto placement=savePlacement();
+        if(!m_window->isMaximized()) {
+            if(m_expandedHeight) m_compactNormal=placement;
+            else if(!m_restoreWork.pending) m_compactNormal.clear();
+        }
         if(m_window->isMaximized()) {
             const auto native=QJsonDocument::fromJson(placement).object();
             if(native.isEmpty() || native.value("maximized").toBool()) m_maximizedPlacement=placement;
@@ -225,6 +263,8 @@ private:
     quint64 m_restoreGeneration=0;
     QTimer m_save;
     bool m_applying=false, m_pending=false;
+    int m_expandedHeight=0;
+    QByteArray m_compactNormal;
     LayoutPendingWork m_work;
     LayoutPendingWork m_restoreWork;
 };

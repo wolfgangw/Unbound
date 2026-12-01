@@ -25,16 +25,23 @@ bool restoreWindowPlacement(QWidget *window, const QJsonObject &document, const 
     }
     return false;
 }
-QByteArray saveWindowPlacement(QWidget *window, const QJsonArray &screens)
+QByteArray saveWindowPlacement(QWidget *window, const QJsonArray &screens,int expandedHeight)
 {
-    const auto qt=window->saveGeometry();
+    auto qt=window->saveGeometry();
+    if(expandedHeight>0) {
+        auto saved=qtGeometryJson(qt);
+        useExpandedHeight(saved,expandedHeight);
+        qt=qtGeometryBytes(saved);
+    }
     if (QGuiApplication::platformName()==QLatin1String("windows")) {
         WINDOWPLACEMENT placement{}; placement.length=sizeof(placement);
         if (GetWindowPlacement(reinterpret_cast<HWND>(window->winId()),&placement)) {
             // Resolve's custom frame can disagree with Qt's cached margins.
             // Persist and restore the same native workspace coordinates;
             // never reconstruct this rectangle from QWidget frame margins.
-            const auto &r=placement.rcNormalPosition;
+            auto r=placement.rcNormalPosition;
+            if(expandedHeight>0 && !window->isMaximized() && !window->isMinimized() && !window->isFullScreen())
+                r.bottom+=qRound((expandedHeight-window->height())*window->devicePixelRatioF());
             return QJsonDocument(QJsonObject{{"format","unbound-main-placement-1"},
                 {"qt",QString::fromLatin1(qt.toBase64())},{"screens",screens},
                 {"normal",QJsonArray{r.left,r.top,r.right,r.bottom}},
