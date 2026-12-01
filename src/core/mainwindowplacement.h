@@ -202,24 +202,21 @@ private:
         // Maximizing a compact shell makes the OS remember its short restore
         // rectangle. Keep the last measured expanded normal rectangle through
         // zoom, including a layout save or shutdown while zoomed.
-        if(m_compactNormal.isEmpty() || (!m_expandedHeight && !m_window->isMaximized())) return actual;
+        // In the normal state the backend already applies the pre-compaction
+        // height as a floor. A previous capture may contain a taller user resize.
+        if(m_compactNormal.isEmpty() || !m_window->isMaximized()) return actual;
         auto zoomed=placementJson(actual);
         const auto normal=placementJson(m_compactNormal);
         if(normal.isEmpty()) return actual;
         if(zoomed.contains("normalRect") && zoomed.value("monitors")==normal.value("monitors")
             && zoomed.value("qtFallback").toObject().value("screenIndex")==normal.value("qtFallback").toObject().value("screenIndex")) {
-            auto rect=zoomed.value("normalRect").toObject();
-            if(m_window->isMaximized()) rect=normal.value("normalRect").toObject();
-            else rect.insert("height",qMax(rect.value("height").toInt(),normal.value("normalRect").toObject().value("height").toInt()));
-            zoomed.insert("normalRect",rect);
+            zoomed.insert("normalRect",normal.value("normalRect"));
         }
-        if(m_window->isMaximized()) {
-            if(zoomed.contains("qtFallback")) {
-                auto fallback=zoomed.value("qtFallback").toObject();
-                fallback.insert("normalClientRect",normal.value("qtFallback").toObject().value("normalClientRect"));
-                zoomed.insert("qtFallback",fallback);
-            } else zoomed.insert("normalClientRect",normal.value("normalClientRect"));
-        }
+        if(zoomed.contains("qtFallback")) {
+            auto fallback=zoomed.value("qtFallback").toObject();
+            fallback.insert("normalClientRect",normal.value("qtFallback").toObject().value("normalClientRect"));
+            zoomed.insert("qtFallback",fallback);
+        } else zoomed.insert("normalClientRect",normal.value("normalClientRect"));
         return placementBytes(zoomed);
     }
     QString key() const { return QStringLiteral("MainWindow/")+m_page; }

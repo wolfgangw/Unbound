@@ -195,6 +195,18 @@ static void testEmptyMediaWindow() {
     const auto stretchedQt=stretched.contains("qtFallback") ? stretched.value("qtFallback").toObject() : stretched;
     require(stretchedQt.value("normalClientRect").toObject().value("height").toInt()==full.height()+40,
         "Expanded-height persistence shrank a manually stretched Media window");
+    if(QGuiApplication::platformName()==QLatin1String("windows")) {
+        // Reload the saved native placement from a different live height.
+        // The intermediate stretch above must not become the new minimum.
+        for(const int selectedHeight:{full.height()+20,compact}) {
+            main.resize(full.width(),selectedHeight); LayoutTest::settle();
+            placement.refresh(); placement.flush();
+            main.resize(full.width(),full.height()+40);
+            placement.reloadCurrent(); LayoutTest::settle();
+            require(main.height()==qMax(selectedHeight,full.height()),
+                "Native Media recall kept an earlier stretch instead of the selected height or pre-compaction minimum");
+        }
+    }
     main.resize(full.width(),compact); LayoutTest::settle();
     if(QGuiApplication::platformName()==QLatin1String("windows")) {
         main.showMaximized(); LayoutTest::settle();
