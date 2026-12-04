@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <QWidget>
+#include "appeventhub.h"
 #include "widgetquirks.h"
 
 namespace Unbound {
@@ -17,11 +18,14 @@ public:
         : QObject(owner),m_dialog(dialog),m_host(host),m_border(dialog->findChild<QWidget *>("frameBorder")) {
         rememberCursor(m_dialog,m_dialogCursor);
         rememberCursor(m_border,m_borderCursor);
-        qApp->installEventFilter(this);
+        if(m_host) m_host->installEventFilter(this);
+        if(m_dialog) m_dialog->installEventFilter(this);
+        if(m_border && m_border!=m_dialog) m_border->installEventFilter(this);
+        m_releaseEvents.subscribe(this,{QEvent::MouseButtonRelease});
         request();
         m_quirks=attachScopesWidgetQuirks(dialog,host);
     }
-    ~ColorScopesLayoutRefresh() override { if(qApp)qApp->removeEventFilter(this); }
+    ~ColorScopesLayoutRefresh() override = default;
 protected:
     bool eventFilter(QObject *object,QEvent *event) override {
         if(m_refreshing)return false;
@@ -135,5 +139,6 @@ private:
     QSize m_lastSize;
     CursorState m_dialogCursor,m_borderCursor;
     bool m_pending=false,m_queued=false,m_refreshing=false;
+    AppEventSubscription m_releaseEvents;
 };
 }

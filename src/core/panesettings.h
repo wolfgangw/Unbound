@@ -23,6 +23,34 @@ class PaneSettings
     static constexpr const char *ActiveLayoutKey="activePreset";
     static constexpr const char *NextLayoutNumberKey="nextPresetNumber";
 public:
+    class Batch {
+    public:
+        explicit Batch(PaneSettings &settings) : m_settings(&settings) {
+            if(++m_settings->m_batchDepth==1) {
+                m_settings->m_batchBaseline=m_settings->m_pages;
+                m_settings->m_batchDirty=false;
+            }
+        }
+        ~Batch() { commit(); }
+        Batch(const Batch &)=delete;
+        Batch &operator=(const Batch &)=delete;
+        QString commit() {
+            if(!m_settings) return {};
+            auto *settings=m_settings;
+            m_settings=nullptr;
+            if(--settings->m_batchDepth>0) return {};
+            const auto baseline=std::move(settings->m_batchBaseline);
+            const bool dirty=settings->m_batchDirty;
+            settings->m_batchDirty=false;
+            if(!dirty || settings->m_pages==baseline) return {};
+            const auto error=settings->writeDisk(settings->m_pages);
+            if(!error.isEmpty()) settings->m_pages=baseline;
+            return error;
+        }
+    private:
+        PaneSettings *m_settings=nullptr;
+    };
+    int writeCount() const { return m_writeCount; }
     // The optional data root lets shared migration fixtures use an isolated
     // directory without impersonating a particular OS's environment.
     explicit PaneSettings(QString path = QString(),
@@ -351,15 +379,25 @@ private:
     }
     QString write(const QJsonObject &pages)
     {
+        if(m_batchDepth>0) {
+            if(pages!=m_pages) { m_pages=pages; m_batchDirty=true; }
+            return {};
+        }
+        return writeDisk(pages);
+    }
+    QString writeDisk(const QJsonObject &pages)
+    {
         if(!QDir().mkpath(QFileInfo(m_path).absolutePath())) return QStringLiteral("Cannot create Unbound settings directory: %1").arg(m_path);
         QSaveFile file(m_path);
         const auto bytes=QJsonDocument(QJsonObject{{"version",8},{"pages",pages}}).toJson();
         if(!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit())
             return QStringLiteral("Cannot save Unbound settings: %1 (%2)").arg(m_path,file.errorString());
-        m_pages=pages; return {};
+        m_pages=pages; ++m_writeCount; return {};
     }
     QString m_path,m_readError;
-    QJsonObject m_pages;
+    QJsonObject m_pages,m_batchBaseline;
+    int m_batchDepth=0,m_writeCount=0;
+    bool m_batchDirty=false;
 };
 }
 #endif

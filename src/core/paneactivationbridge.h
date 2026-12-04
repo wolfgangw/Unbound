@@ -5,6 +5,7 @@
 #include <QEvent>
 #include <QPointer>
 #include <QWidget>
+#include "appeventhub.h"
 
 namespace Unbound {
 // Resolve selects a separate-window input scope before delivering WindowActivate
@@ -19,15 +20,15 @@ public:
     {
         if (!main || !page || !preview || !main->isWindow() || page->window() != main) return;
         m_enabled = true;
-        qApp->installEventFilter(this);
+        m_events.subscribe(this, {QEvent::WindowActivate});
     }
-    ~PaneActivationBridge() override { if (qApp) qApp->removeEventFilter(this); }
+    ~PaneActivationBridge() override = default;
     bool enabled() const { return m_enabled; }
     void stop()
     {
         m_enabled = false;
         // Docking during nested native processing must still consume our event.
-        if (!m_synthetic && qApp) qApp->removeEventFilter(this);
+        if (!m_synthetic) m_events.unsubscribe();
     }
 protected:
     bool eventFilter(QObject *object, QEvent *event) override
@@ -51,7 +52,7 @@ protected:
         QApplication::sendEvent(m_main, &notification);
         if (!alive) return false;
         m_synthetic = nullptr;
-        if (!m_enabled && qApp) qApp->removeEventFilter(this);
+        if (!m_enabled) m_events.unsubscribe();
         return false; // Preserve the original activation and subsequent focus.
     }
 private:
@@ -59,5 +60,6 @@ private:
     QString m_hostName;
     QEvent *m_synthetic = nullptr;
     bool m_enabled = false;
+    AppEventSubscription m_events;
 };
 }

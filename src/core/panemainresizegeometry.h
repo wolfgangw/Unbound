@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "appeventhub.h"
 #include "geometryjson.h"
 #include "panegeometrytransaction.h"
 
@@ -13,9 +14,10 @@ class PaneMainResizeGeometry final : public QObject {
 public:
     PaneMainResizeGeometry(QWidget *host,QWidget *main,std::function<void(const QByteArray &)> restore)
         : QObject(host),m_host(host),m_main(main),m_restore(std::move(restore)) {
-        qApp->installEventFilter(this);
+        m_events.subscribe(this,{WindowInteractionEvent::eventType(),QEvent::WindowStateChange,
+            QEvent::MouseButtonPress,QEvent::KeyPress,QEvent::Wheel,QEvent::Resize});
     }
-    ~PaneMainResizeGeometry() override { if(qApp) qApp->removeEventFilter(this); }
+    ~PaneMainResizeGeometry() override = default;
     void reset(const QByteArray &geometry={}) { ++m_generation; m_requested=geometry; m_transaction=nullptr; }
     QByteArray intendedGeometry(const QByteArray &fallback) const {
         return m_requested.isEmpty()?fallback:m_requested;
@@ -66,5 +68,6 @@ private:
     quint64 m_generation=0;
     bool m_queued=false;
     LayoutPendingWork m_work;
+    AppEventSubscription m_events;
 };
 }

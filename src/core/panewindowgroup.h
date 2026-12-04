@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <functional>
+#include "appeventhub.h"
 #include "panecatalogue.h"
 namespace Unbound {
 // Shared application-local pinning and ordering policy. Native adapters preserve
@@ -15,8 +16,12 @@ class PaneWindowGroup : public QObject {
 public:
     PaneWindowGroup(std::function<bool(QWidget *,const QList<QWidget *> &)> group,
         std::function<void(QWidget *)> conceal,std::function<void(QWidget *)> reveal)
-        : m_group(std::move(group)),m_conceal(std::move(conceal)),m_reveal(std::move(reveal)) { qApp->installEventFilter(this); }
-    ~PaneWindowGroup() override { if(qApp) qApp->removeEventFilter(this); }
+        : m_group(std::move(group)),m_conceal(std::move(conceal)),m_reveal(std::move(reveal)) {
+        m_events.subscribe(this,{QEvent::WindowActivate,QEvent::Show,QEvent::Hide,
+            QEvent::WindowStateChange,QEvent::DynamicPropertyChange,QEvent::ApplicationActivate,
+            QEvent::ApplicationDeactivate,QEvent::WinIdChange,QEvent::Destroy});
+    }
+    ~PaneWindowGroup() override = default;
     void setWindow(QWidget *window) {
         if(m_main!=window) m_auxiliaryPages.clear();
         m_main=window;
@@ -153,5 +158,6 @@ private:
     std::function<bool(QWidget *,const QList<QWidget *> &)> m_group;
     std::function<void(QWidget *)> m_conceal,m_reveal;
     bool m_pending=false;
+    AppEventSubscription m_events;
 };
 }

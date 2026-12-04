@@ -8,6 +8,7 @@
 #include <QMap>
 #include <QSet>
 #include <functional>
+#include "appeventhub.h"
 #include "commandapi.h"
 #include "scriptcommands.generated.h"
 
@@ -21,12 +22,13 @@ public:
         UnboundExecuteCommand(1,command.command,command.arguments);
     }) : QObject(parent), m_dispatch(std::move(dispatch)) {
         setObjectName(QStringLiteral("UnboundScriptCommandFallback"));
-        qApp->installEventFilter(this);
+        m_events.subscribe(this,{QEvent::ActionAdded,QEvent::ActionRemoved,QEvent::ActionChanged,
+            QEvent::Show,QEvent::ChildPolished});
         for(auto widget:QApplication::allWidgets()) observe(widget);
         refresh();
     }
     ~ScriptCommandFallback() override {
-        if(qApp)qApp->removeEventFilter(this);
+        m_events.unsubscribe();
         for(const auto &connection:m_connections) QObject::disconnect(connection);
         for(const auto &connection:m_menus) QObject::disconnect(connection);
     }
@@ -130,5 +132,6 @@ private:
     QSet<QAction *> m_observed;
     QMap<QAction *,QMetaObject::Connection> m_connections;
     bool m_queued=false;
+    AppEventSubscription m_events;
 };
 }

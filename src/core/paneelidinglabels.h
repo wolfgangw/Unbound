@@ -5,6 +5,7 @@
 #include <QLayout>
 #include <QPointer>
 #include <QTimer>
+#include "appeventhub.h"
 #include "panecatalogue.h"
 namespace Unbound {
 // Resolve keeps painting the original text with its native middle elision.
@@ -14,11 +15,11 @@ public:
     PaneElidingLabels(QWidget *host,const QString &pane) : m_host(host) {
         for(const auto &entry:PaneCatalogue::elidingLabels()) if(entry.pane==pane) m_specs.append(entry);
         if(m_specs.isEmpty()) return;
-        qApp->installEventFilter(this);
+        m_events.subscribe(this,{QEvent::ChildAdded,QEvent::ChildRemoved,QEvent::ParentChange});
         refresh();
     }
     ~PaneElidingLabels() override {
-        if(qApp) qApp->removeEventFilter(this);
+        m_events.unsubscribe();
         for(const auto &entry:m_labels) restore(entry);
     }
 private:
@@ -74,5 +75,6 @@ private:
     QVector<PaneCatalogue::ElidingLabelDescriptor> m_specs;
     QList<Entry> m_labels;
     bool m_pending=false;
+    AppEventSubscription m_events;
 };
 }

@@ -39,9 +39,17 @@ public:
         if(!height && m_window && !m_window->isMaximized()) m_compactNormal.clear();
     }
     std::function<void()> normalPlacementRestored;
-    void attach(QWidget *window)
+    void attach(QWidget *window, QStackedWidget *stack=nullptr, bool scanChildren=true)
     {
         if (m_window == window && m_stack) return;
+        if (window && m_window == window) {
+            m_stack=stack ? stack : window->findChild<QStackedWidget *>(QStringLiteral("widgetStack_Panel"));
+            if (m_stack) connect(m_stack,&QStackedWidget::currentChanged,this,[this] {
+                cancelNormalRestore(); flush(); scheduleRefresh();
+            });
+            refresh();
+            return;
+        }
         flush();
         for (auto marker:m_dualScreenMarkers) if (marker) marker->removeEventFilter(this);
         m_dualScreenMarkers.clear();
@@ -50,9 +58,9 @@ public:
         m_window=window; m_stack=nullptr; m_page.clear(); m_last.clear();
         cancelNormalRestore();
         if (!window) return;
-        m_stack=window->findChild<QStackedWidget *>(QStringLiteral("widgetStack_Panel"));
+        m_stack=stack ? stack : window->findChild<QStackedWidget *>(QStringLiteral("widgetStack_Panel"));
         window->installEventFilter(this);
-        for (auto child:window->findChildren<QWidget *>()) observeWidget(child);
+        if (scanChildren) for (auto child:window->findChildren<QWidget *>()) observeWidget(child);
         if (m_stack) connect(m_stack,&QStackedWidget::currentChanged,this,[this] {
             // Save the last outgoing placement before the incoming page's
             // layout constraints can resize the main window.

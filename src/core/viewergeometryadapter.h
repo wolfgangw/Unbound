@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "appeventhub.h"
 #include "layoutreadiness.h"
 #include <QEvent>
 #include <QPointer>
@@ -42,6 +43,7 @@ class ViewerGeometryAdapter final : public QObject
     bool m_deliveringTimeline=false;
     QSize m_deliveredTimelineSize;
     ViewerResizeGate *m_resizeGate=nullptr;
+    Unbound::AppEventSubscription m_resizeEvents;
     bool m_forwardingNativeResize=false;
     bool m_updatesHeld=false;
     bool m_presentationHeld=false,m_presentationPending=false;
@@ -251,14 +253,14 @@ public:
     ~ViewerGeometryAdapter() override { setEnabled(false); }
     bool setEnabled(bool enabled) {
         if (enabled==m_enabled) return m_enabled;
-        if (!enabled) { m_enabled=false; restore(); releaseUpdates(); if(qApp) qApp->removeEventFilter(m_resizeGate); return false; }
+        if (!enabled) { m_enabled=false; restore(); releaseUpdates(); m_resizeEvents.unsubscribe(); return false; }
         if (!valid()) return false;
         capture(m_viewers); capture(m_timeline);
         m_deliveredTimelineSize=m_timeline.widget->size();
         for (auto &p:m_splitters) capture(p);
         for (auto &p:m_sideRegions) capture(p);
         m_paused=m_page && !m_page->isVisible(); m_enabled=true;
-        qApp->installEventFilter(m_resizeGate); schedule(); return true;
+        m_resizeEvents.subscribe(m_resizeGate,{QEvent::Resize,QEvent::Move,QEvent::UpdateRequest}); schedule(); return true;
     }
     bool isEnabled() const { return m_enabled; }
 };

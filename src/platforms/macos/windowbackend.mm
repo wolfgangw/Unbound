@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #import <AppKit/AppKit.h>
 #include "windowbackend.h"
+#include "appeventhub.h"
 #include "quirks/keywindowfocus.h"
 #include "panesnap.h"
 #include "panegridsnap.h"
@@ -58,7 +59,7 @@ public:
         m_clock.start();
         m_frame.setInterval(PaneSnapFrameIntervalMs); m_frame.setTimerType(Qt::PreciseTimer);
         connect(&m_frame, &QTimer::timeout, this, [this] { update(m_cursor); });
-        qApp->installEventFilter(this);
+        m_events.subscribe(this,{QEvent::ApplicationDeactivate,QEvent::Hide,QEvent::Destroy,QEvent::MouseButtonRelease});
         QPointer<MacWindowInteraction> alive(this);
         m_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:
             NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp | NSEventMaskKeyDown | NSEventMaskFlagsChanged
@@ -104,7 +105,7 @@ public:
         mainResizeGesture(false);
         if (m_hostDragWindow && nativeWindow(m_window)==m_hostDragWindow)
             m_hostDragWindow.movable=m_originalMovable;
-        if (qApp) qApp->removeEventFilter(this);
+        m_events.unsubscribe();
         if (m_monitor) [NSEvent removeMonitor:m_monitor];
         for (id observer : {m_beginResize, m_move, m_resize, m_end}) if (observer) [NSNotificationCenter.defaultCenter removeObserver:observer];
     }
@@ -371,6 +372,7 @@ private:
     id m_monitor=nil, m_beginResize=nil, m_move=nil, m_resize=nil, m_end=nil;
     NSWindow *m_hostDragWindow=nil; // Identity only; Resolve owns the window.
     BOOL m_originalMovable=YES;
+    AppEventSubscription m_events;
 };
 PaneFloatingWindow::PaneFloatingWindow() : QWidget(nullptr,Qt::Window | Qt::FramelessWindowHint),
     m_interaction(new MacWindowInteraction(this,true))

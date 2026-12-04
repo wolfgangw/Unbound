@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <QWidget>
+#include "appeventhub.h"
 #include "colortooltray.h"
 
 namespace Unbound {
@@ -17,12 +18,13 @@ public:
         ColorToolTray *tray=nullptr,QWidget *slot=nullptr)
         :QObject(owner),m_host(host),m_page(page),m_selector(std::move(selector)),m_tray(tray),m_slot(slot) {
         discover();
-        qApp->installEventFilter(this);
+        m_events.subscribe(this,{QEvent::ApplicationDeactivate,QEvent::Hide,QEvent::WindowDeactivate,
+            QEvent::Show,QEvent::WindowActivate,QEvent::MouseButtonPress,QEvent::KeyPress,QEvent::Shortcut});
     }
     ~ColorToolActivation() override { stop(); }
     void stop() {
         m_stopped=true;invalidate();++m_revealGeneration;
-        if(qApp)qApp->removeEventFilter(this);
+        m_events.unsubscribe();
     }
 protected:
     bool eventFilter(QObject *object,QEvent *event) override {
@@ -134,5 +136,6 @@ private:
     unsigned m_generation=0;
     unsigned m_revealGeneration=0;
     bool m_stopped=false,m_selecting=false,m_revealing=false;
+    AppEventSubscription m_events;
 };
 }

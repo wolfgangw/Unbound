@@ -7,6 +7,7 @@
 #include <QMessageBox>
 #include <QChildEvent>
 #include <atomic>
+#include "appeventhub.h"
 #include "panesettings.h"
 #include "windowintegration.h"
 #include "controller.h"
@@ -78,7 +79,9 @@ public:
         };
         m_pageTransition.arrived=[this] {scheduleDiscovery();};
         connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { delete this; }, Qt::DirectConnection);
-        qApp->installEventFilter(this);
+        m_events.subscribe(this,{Unbound::GridReferenceEvent::eventType(),QEvent::ApplicationDeactivate,
+            QEvent::ChildAdded,QEvent::ChildPolished,QEvent::Show,QEvent::ParentChange,
+            QEvent::LayoutRequest,QEvent::Hide});
         // One initial inventory. Later work is restricted to newly added
         // branches and the small set of supported panes/selectors we retain.
         for (auto window : QApplication::topLevelWidgets())
@@ -93,7 +96,7 @@ public:
     }
     ~Controller() override
     {
-        if(qApp) qApp->removeEventFilter(this);
+        m_events.unsubscribe();
         if(m_mediaHeight) { m_mediaHeight->expand(); delete m_mediaHeight.data(); }
         endStorageCollapse();
         delete m_layoutMenu.data();
@@ -164,11 +167,14 @@ protected:
                 });
             return true;
         }
-        if((event->type()==QEvent::ApplicationDeactivate && !Unbound::nativeApplicationActive())
-            || ((event->type()==QEvent::Show || event->type()==QEvent::Hide)
-                && (!Catalogue::pageForRoot(object->objectName()).isEmpty() || object==m_window)))
+        const auto type=event->type();
+        if((type==QEvent::ApplicationDeactivate && !Unbound::nativeApplicationActive())
+            || ((type==QEvent::Show || type==QEvent::Hide)
+                && (object==m_window || (object->isWidgetType()
+                    && (m_pages.contains(static_cast<QWidget *>(object))
+                        || !Catalogue::pageForRoot(object->objectName()).isEmpty())))))
             ++Unbound::commandContext();
-        switch (event->type()) {
+        switch (type) {
         case QEvent::ChildAdded:
         case QEvent::ChildPolished:
             // ChildAdded can arrive before the child is a complete QWidget.
@@ -177,24 +183,26 @@ protected:
             break;
         case QEvent::Show:
         case QEvent::ParentChange:
-            if (auto widget=qobject_cast<QWidget *>(object)) {
+            if (object->isWidgetType()) {
+                auto widget=static_cast<QWidget *>(object);
                 const auto name=widget->objectName();
-                if (name==QLatin1String("UiMainWindow") && widget!=m_window) queueBranch(widget);
-                else if (const auto auxiliary=Unbound::auxiliaryPanePage(widget);
-                    auxiliary && name==auxiliary->auxiliaryWindow) queueBranch(widget);
-                else if (!Catalogue::pageForRoot(name).isEmpty())
-                    { if (!m_pages.contains(widget)) queueBranch(widget); else scheduleDiscovery(); }
-                else if (m_names.contains(name) || name=="frameEditPageVideoPlayers" || name=="UiWaveformWindow") { indexWidget(widget); scheduleDiscovery(); }
-                else if (m_watchedToggles.contains(qobject_cast<QAbstractButton *>(widget))) scheduleDiscovery();
+                if (!name.isEmpty()) {
+                    if (name==QLatin1String("UiMainWindow") && widget!=m_window) queueBranch(widget);
+                    else if (const auto auxiliary=Unbound::auxiliaryPanePage(widget);
+                        auxiliary && name==auxiliary->auxiliaryWindow) queueBranch(widget);
+                    else if (!Catalogue::pageForRoot(name).isEmpty())
+                        { if (!m_pages.contains(widget)) queueBranch(widget); else scheduleDiscovery(); }
+                    else if (m_names.contains(name) || name=="frameEditPageVideoPlayers" || name=="UiWaveformWindow") { indexWidget(widget); scheduleDiscovery(); }
+                }
+                if (!m_watchedToggles.isEmpty() && m_watchedToggles.contains(qobject_cast<QAbstractButton *>(widget))) scheduleDiscovery();
             }
             break;
         case QEvent::LayoutRequest:
             // A supported slot can acquire its layout/content after creation.
-            if (m_names.contains(object->objectName())) scheduleDiscovery();
+            if (const auto name=object->objectName(); !name.isEmpty() && m_names.contains(name)) scheduleDiscovery();
             break;
         case QEvent::Hide:
-            if (auto widget=qobject_cast<QWidget *>(object))
-                if (widget->isModal()) scheduleDiscovery(); // Resume deferred restoration.
+            if (object->isWidgetType() && static_cast<QWidget *>(object)->isModal()) scheduleDiscovery(); // Resume deferred restoration.
             break;
         default: break; // No work on paint, input, timer or playback events.
         }
@@ -224,17 +232,29 @@ private:
     }
     QString saveNewLayout(const QString &page,QString &name) {
         if(m_settings.layouts(page).size()>=5)return QStringLiteral("All layout slots are occupied");
+        Unbound::PaneSettings::Batch batch(m_settings);
         const auto error=capturePage(page);
-        return error.isEmpty() ? m_settings.saveLayout(page,name) : error;
+        if(!error.isEmpty()) return error;
+        const auto saved=m_settings.saveLayout(page,name);
+        if(!saved.isEmpty()) return saved;
+        return batch.commit();
     }
     QString updateSavedLayout(const QString &page,const QString &id) {
+        Unbound::PaneSettings::Batch batch(m_settings);
         const auto error=capturePage(page);
-        return error.isEmpty() ? m_settings.updateLayout(page,id) : error;
+        if(!error.isEmpty()) return error;
+        const auto updated=m_settings.updateLayout(page,id);
+        if(!updated.isEmpty()) return updated;
+        return batch.commit();
     }
     QWidget *panePage(QWidget *pane) const {return Unbound::panePageContext(pane,m_window);}
+    QStackedWidget *pageStack() const {
+        if(!m_pageStack && m_window) m_pageStack=m_window->findChild<QStackedWidget *>("widgetStack_Panel");
+        return m_pageStack;
+    }
     QString currentPage() const {
         if(!m_window) return {};
-        if(auto stack=m_window->findChild<QStackedWidget *>("widgetStack_Panel"))
+        if(auto stack=pageStack())
             if(auto page=stack->currentWidget()) return page->objectName();
         // Some supported fixtures/early native layouts have no page stack yet.
         for(auto page:m_pages) if(page && page->isVisible()
@@ -249,6 +269,7 @@ private:
         if(!m_settings.readError().isEmpty()) return m_settings.readError();
         if(currentPage()!=page) return QStringLiteral("Return to this page before saving its configuration.");
         m_lastSettingsError.clear();
+        Unbound::PaneSettings::Batch batch(m_settings);
         m_mainPlacement.refresh(); m_mainPlacement.flush();
         if(page=="WStackPage_Conform" && m_viewers) m_viewers->flushGeometry();
         if(auto scopes=m_scopes.value(page))scopes->flushGeometry();
@@ -264,6 +285,7 @@ private:
             if(pane) if(auto toggle=nativeToggle(pane,it.key()))
                 settingsError(m_settings.saveToggle(key,Unbound::LayoutRestorePolicy::ToggleState::checked(toggle)));
         }
+        settingsError(batch.commit());
         return m_lastSettingsError;
     }
     QWidget *floatingHost(const QString &page,const QString &name) const {
@@ -328,6 +350,7 @@ private:
             if(Unbound::PaneSettings::pageForPane(settingsKey(name))==page)
                 return QStringLiteral("Panels are still initializing. Please try again.");
         if(page=="WStackPage_Color" && m_colorTray)m_colorTray->reset();
+        Unbound::PaneSettings::Batch batch(m_settings);
         // Dock all is an ordinary, fully docked layout transition. Keep one
         // playback lease across every native return and restore Color controls
         // before leaving the Lightbox context used by floating Clips.
@@ -374,6 +397,7 @@ private:
             if(m_viewers) m_viewers->restoreLayout();
         }
         const auto error=m_settings.clearActiveLayout(page); if(!error.isEmpty()) return error;
+        const auto committed=batch.commit(); if(!committed.isEmpty()) return committed;
         scheduleDiscovery(); playbackRecall.complete(); return {};
     }
     void normalColorLayout(const QString &page,const QJsonObject &panes)
@@ -399,9 +423,12 @@ private:
         for(const auto &name:m_initializingNative)
             if(Unbound::PaneSettings::pageForPane(settingsKey(name))==page)
                 return QStringLiteral("Panels are still initializing. Please try again.");
+        Unbound::PaneSettings::Batch batch(m_settings);
         const auto captured=capturePage(page);
         if(!captured.isEmpty()) return captured;
         if(m_settings.activeLayout(page)==layoutId && !m_settings.layoutDirty(page,layoutId)) {
+            const auto committed=batch.commit();
+            if(!committed.isEmpty()) return committed;
             const auto incoming=configuration.value("panes").toObject();
             auto pause=Unbound::LayoutRestorePolicy::pauseForRecall(m_window,page,incoming,false,true);
             normalColorLayout(page,configuration.value("panes").toObject());
@@ -437,10 +464,11 @@ private:
         if(page=="WStackPage_Conform" && m_viewers) m_viewers->prepareLayout(panes);
         if(auto scopes=m_scopes.value(page))scopes->prepareLayout(panes);
         const auto error=m_settings.activateLayout(page,layoutId);
-        if(!error.isEmpty()) {
+        const auto committed=error.isEmpty() ? batch.commit() : error;
+        if(!committed.isEmpty()) {
             if(page=="WStackPage_Color") if(auto clips=m_sessions.value("m_pLightBox")) clips->suspendClipsMode(false);
             scheduleDiscovery();
-            return error;
+            return committed;
         }
         normalColorLayout(page,panes);
         for(auto it=m_names.cbegin();it!=m_names.cend();++it) {
@@ -539,11 +567,12 @@ private:
     {
         if (root->objectName()==QLatin1String("UiMainWindow") && m_window!=root) {
             m_window=root;
+            m_pageStack=root->findChild<QStackedWidget *>(QStringLiteral("widgetStack_Panel"));
             m_mainSnap.setWindow(root);
             m_windowGroup.setWindow(root);
-            m_mainPlacement.attach(root);
-            m_pageFocus.attach(root);
-            m_pageTransition.attach(root);
+            m_mainPlacement.attach(root,m_pageStack,false);
+            m_pageFocus.attach(root,m_pageStack);
+            m_pageTransition.attach(root,m_pageStack);
         }
         if (!m_window || (root!=m_window && !m_window->isAncestorOf(root) && !Unbound::auxiliaryPanePage(root))) return;
         indexWidget(root);
@@ -554,13 +583,17 @@ private:
         if (!m_window || (widget!=m_window && !m_window->isAncestorOf(widget) && !Unbound::auxiliaryPanePage(widget))) return;
         m_mainPlacement.observeWidget(widget);
         m_windowGroup.observeNativePage(widget);
-        if (widget->objectName()==QLatin1String("widgetStack_Panel")) {
-            m_mainPlacement.attach(m_window); m_pageFocus.attach(m_window);
-            m_pageTransition.attach(m_window);
-        }
         const auto name=widget->objectName();
+        if (name==QLatin1String("widgetStack_Panel")) {
+            auto stack=qobject_cast<QStackedWidget *>(widget);
+            if (stack && m_pageStack!=stack) {
+                m_pageStack=stack;
+                m_mainPlacement.attach(m_window,stack,false); m_pageFocus.attach(m_window,stack);
+                m_pageTransition.attach(m_window,stack);
+            }
+        }
         if(name=="frameMediaPageWidgetsContainer" && !m_mediaHeight) {
-            auto stack=m_window->findChild<QStackedWidget *>("widgetStack_Panel");
+            auto stack=pageStack();
             auto page=widget->parentWidget();
             while(page && page->objectName()!="WStackPage_Browse") page=page->parentWidget();
             if(stack && page && stack->indexOf(page)>=0) {
@@ -764,6 +797,7 @@ private:
     void rememberUserToggles()
     {
         if (m_restoringToggles || QCoreApplication::closingDown()) return;
+        Unbound::PaneSettings::Batch batch(m_settings);
         for (auto it=m_sessions.cbegin(); it!=m_sessions.cend(); ++it) {
             if(m_pendingLayoutToggles.contains(it.key())) continue;
             if (!it.value()->active()) continue;
@@ -773,6 +807,7 @@ private:
             if (auto toggle=nativeToggle(pane,it.key()))
                 settingsError(m_settings.saveToggle(settingsKey(it.key()),Unbound::LayoutRestorePolicy::ToggleState::checked(toggle)));
         }
+        settingsError(batch.commit());
     }
     void queueRememberUserToggles()
     {
@@ -1125,6 +1160,7 @@ private:
                 metadata->refreshMediaMetadataSelector(nativeToggle(pane,name));
         }
         prepareColorRestoration();
+        Unbound::PaneSettings::Batch restoreBatch(m_settings);
         showDockedPanes();
         auto restoreOrder=m_decorations.keys();
         // Native Lightbox replaces the toolbar. Initialize other Color panes
@@ -1142,7 +1178,11 @@ private:
                 && !prepareNativePane(pane, name, requested)) {
                 // Shared sidebar selectors are mutually exclusive. Let one
                 // native activation finish and detach it before selecting next.
-                if (requested && descriptor.serializeInitialization()) { updateReadiness(); return; }
+                if (requested && descriptor.serializeInitialization()) {
+                    settingsError(restoreBatch.commit());
+                    updateReadiness();
+                    return;
+                }
                 continue;
             }
             // Fairlight controls belong beside native header actions, never in
@@ -1157,6 +1197,7 @@ private:
 
             undock(name, true);
         }
+        settingsError(restoreBatch.commit());
         restoreColorToggles();
         restoreLayoutToggles();
         finishDeferredStorageCollapse();
@@ -1171,6 +1212,7 @@ private:
     QPointer<QAbstractButton> m_deferredLightbox;
     Unbound::LayoutRestorePolicy::PlaybackHold m_colorPlayback;
     QPointer<QWidget> m_window;
+    mutable QPointer<QStackedWidget> m_pageStack;
     QPointer<EditViewers> m_viewers;
     QMap<QString,QPointer<Unbound::PageScopes>> m_scopes;
     QPointer<Unbound::ColorToolTray> m_colorTray;
@@ -1207,6 +1249,7 @@ private:
     QMap<QString, QString> m_names;
     QMap<QString, Unbound::PaneDecoration *> m_decorations;
     QMap<QString, Unbound::SidebarFloatSession *> m_sessions;
+    Unbound::AppEventSubscription m_events;
 };
 std::atomic<bool> started{false};
 }

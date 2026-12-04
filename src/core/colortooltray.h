@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "appeventhub.h"
 #include "panecatalogue.h"
 #include "primariespickeractivation.h"
 #include <QBoxLayout>
@@ -38,7 +39,7 @@ public:
         m_departingChoices.clear();
         m_owner.clear();
         QObject::disconnect(m_click);
-        if (m_observing && qApp) qApp->removeEventFilter(this);
+        m_events.unsubscribe();
         m_observing = false;
         while (!m_presentations.isEmpty()) release(m_presentations.size()-1);
     }
@@ -112,7 +113,12 @@ public:
         if (!m_region) { selector->click(); return; }
         const auto choices=displayed();
         m_owner=slot->objectName();
-        if (!m_observing) { qApp->installEventFilter(this); m_observing=true; }
+        if (!m_observing) {
+            m_events.subscribe(this,{QEvent::Hide,QEvent::Show,QEvent::Move,QEvent::Resize,
+                QEvent::ApplicationDeactivate,QEvent::MouseButtonRelease,QEvent::MouseButtonPress,
+                QEvent::KeyPress,QEvent::Shortcut});
+            m_observing=true;
+        }
         selectAndPresent(slot,selector,choices);
     }
 
@@ -347,5 +353,6 @@ private:
     QMetaObject::Connection m_click;
     unsigned m_generation=0;
     bool m_busy=false,m_observing=false,m_cleanupQueued=false;
+    AppEventSubscription m_events;
 };
 }

@@ -6,6 +6,7 @@
 #include <QScopedValueRollback>
 #include <QTimer>
 #include <functional>
+#include "appeventhub.h"
 #include "panecatalogue.h"
 #include "layoutreadiness.h"
 namespace Unbound {
@@ -17,9 +18,10 @@ public:
     ColorToolSelection(QWidget *page,QObject *owner):QObject(owner),m_page(page) {
         m_deadline.setSingleShot(true);m_deadline.setInterval(1000);
         connect(&m_deadline,&QTimer::timeout,this,[this]{cancel();});
-        qApp->installEventFilter(this);
+        m_events.subscribe(this,{QEvent::Hide,QEvent::Show,QEvent::MouseButtonPress,
+            QEvent::KeyPress,QEvent::ApplicationDeactivate});
     }
-    ~ColorToolSelection() override {cancel();if(qApp)qApp->removeEventFilter(this);}
+    ~ColorToolSelection() override {cancel();}
     std::function<QString(const QString &)> displayedSelector;
     void cancel() {stop();m_selected.clear();m_buttons.clear();}
 protected:
@@ -108,5 +110,6 @@ private:
     LayoutPendingWork m_work;
     unsigned m_generation=0;
     bool m_returning=false,m_queued=false,m_applying=false;
+    AppEventSubscription m_events;
 };
 }

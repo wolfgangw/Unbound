@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "appeventhub.h"
 #include "layoutreadiness.h"
 #include <QApplication>
 #include <QAbstractButton>
@@ -68,6 +69,7 @@ class ColorClipsAdapter final : public QObject {
         delete m_dragGuide.data();m_dragGuide=nullptr;
         if(m_dragPrepared)m_sidebars.captureDraggedWidths();
         m_drag=false;m_dragTarget=nullptr;
+        m_dragEvents.unsubscribe();
         m_suspended=false;
         if(resume && m_dragPrepared && m_enabled && m_page && m_page->isVisible() && m_mode) {
             if(!m_mode->isChecked()) m_mode->click();
@@ -102,6 +104,7 @@ class ColorClipsAdapter final : public QObject {
             m_dragTarget=qobject_cast<QWidget *>(object);
             if(!m_dragTarget) return false;
             m_drag=true;m_suspended=true;++m_dragGeneration;
+            m_dragEvents.subscribe(this,{QEvent::MouseMove,QEvent::MouseButtonRelease,QEvent::UngrabMouse});
             m_dragDestroyed=connect(m_dragTarget,&QObject::destroyed,this,[this] {finishDivider();});
             // Freeze the backing-store owner, not just its page: native mode
             // changes may otherwise repaint the ancestor over the frozen content.
@@ -176,6 +179,7 @@ class ColorClipsAdapter final : public QObject {
     bool m_enabled=false,m_busy=false,m_pending=false,m_restorePending=false,m_returning=false,m_suspended=false;
     LayoutPendingWork m_layoutWork,m_initializeWork,m_restoreWork;
     ColorPlaybackPause::Hold m_playbackHold;
+    AppEventSubscription m_events,m_dragEvents;
     void finishPlaybackChange() {
         if(!m_initializing && !m_suspended && !m_restorePending && !m_drag)m_playbackHold.reset();
     }
@@ -261,7 +265,7 @@ public:
         });
         if(m_page) m_page->installEventFilter(this);
     }
-    ~ColorClipsAdapter() override { stop(); if(qApp) qApp->removeEventFilter(this); }
+    ~ColorClipsAdapter() override { stop(); }
     bool valid() const {
         return m_page && m_root && !m_root->layout() && m_player && m_region &&
             m_region->parentWidget()==m_root && m_mode && m_controls &&
@@ -325,7 +329,8 @@ public:
         m_appliedRegion=m_nativeAllocation;
         m_initializing=false; m_busy=false;
         m_initializeWork.clear();
-        qApp->installEventFilter(this);
+        m_events.subscribe(this,{QEvent::ApplicationDeactivate,QEvent::MouseButtonPress,
+            QEvent::Show,QEvent::Hide,QEvent::Move,QEvent::Resize,QEvent::LayoutRequest});
         apply(); schedule();
         finishPlaybackChange();
     }
@@ -343,7 +348,8 @@ public:
             return;
         }
         m_enabled=false;m_suspended=false;
-        qApp->removeEventFilter(this);
+        m_events.unsubscribe();
+        m_dragEvents.unsubscribe();
         m_busy=true;
         delete m_toolbar; m_toolbar=nullptr;
         m_sidebars.restore();

@@ -6,6 +6,7 @@
 #include <QWidget>
 #include <qt_windows.h>
 #include <functional>
+#include "appeventhub.h"
 #include "cinemapanevisibility.h"
 
 namespace Unbound {
@@ -17,8 +18,12 @@ class CinemaViewerVisibility : public QObject
 {
 public:
     explicit CinemaViewerVisibility(std::function<void(QWidget *)> activate=[](QWidget *w) { w->activateWindow(); })
-        : m_activate(std::move(activate)) { qApp->installEventFilter(this); }
-    ~CinemaViewerVisibility() override { cancelReturn(); restore(); }
+        : m_activate(std::move(activate)) {
+        m_events.subscribe(this,{QEvent::MouseButtonPress,QEvent::NonClientAreaMouseButtonPress,
+            QEvent::KeyPress,QEvent::Wheel,QEvent::ApplicationDeactivate,QEvent::WindowActivate,
+            QEvent::Show,QEvent::Hide});
+    }
+    ~CinemaViewerVisibility() override { m_events.unsubscribe(); cancelReturn(); restore(); }
     void setWindow(QWidget *main) {
         if(m_main==main) return;
         ++m_generation;
@@ -124,5 +129,6 @@ private:
     quint64 m_generation=0;
     quint64 m_returnGeneration=0;
     bool m_hiddenMain=false;
+    AppEventSubscription m_events;
 };
 }

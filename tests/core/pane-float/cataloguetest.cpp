@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "appeventhub.h"
 #include "panecatalogue.h"
 #include "panesettings.h"
 #include "layoutadapter.h"
@@ -69,5 +70,64 @@ void testPaneCatalogue() {
         && PaneCatalogue::find("frameMediaPageInspector")->serializeInitialization()
         && PaneCatalogue::find("frameMediaPageMetadataWidget")->serializeInitialization(),
         "Media right-sidebar panels must serialize lazy native initialization");
+    {
+        PaneSettings batched(directory.filePath("batched.json"));
+        {
+            PaneSettings::Batch outer(batched);
+            {
+                PaneSettings::Batch inner(batched);
+                require(batched.saveFloating("frameEditPageMediaPool",true).isEmpty()
+                    && batched.saveToggle("frameEditPageMediaPool",false).isEmpty()
+                    && batched.saveFloating("frameEditPageInspector",true).isEmpty(),
+                    "Batched settings updates failed");
+                require(inner.commit().isEmpty() && batched.writeCount()==0,
+                    "Inner settings batch flushed to disk before the outer batch ended");
+            }
+            require(batched.writeCount()==0,"Nested settings batch wrote before outer commit");
+            require(outer.commit().isEmpty() && batched.writeCount()==1,
+                "Outer settings batch did not coalesce mutations into a single disk write");
+        }
+        {
+            PaneSettings::Batch noop(batched);
+            require(batched.saveFloating("frameEditPageMediaPool",false).isEmpty()
+                && batched.saveFloating("frameEditPageMediaPool",true).isEmpty()
+                && noop.commit().isEmpty() && batched.writeCount()==1,
+                "Cancelling mutations inside a settings batch still wrote to disk");
+        }
+        PaneSettings persisted(directory.filePath("batched.json"));
+        require(persisted.floating("frameEditPageMediaPool") && !persisted.toggle("frameEditPageMediaPool")
+            && persisted.floating("frameEditPageInspector"),
+            "Batched settings did not persist cleanly");
+    }
+    {
+        struct HubProbe final : QObject {
+            std::function<bool(QObject *,QEvent *)> onEvent;
+            AppEventSubscription sub;
+            bool eventFilter(QObject *o,QEvent *e) override { return onEvent ? onEvent(o,e) : false; }
+        };
+        QObject target;
+        QStringList order;
+        const auto customType=static_cast<QEvent::Type>(QEvent::registerEventType());
+        HubProbe first,second;
+        first.onEvent=[&](QObject *,QEvent *) { order.append("first"); return false; };
+        second.onEvent=[&](QObject *,QEvent *) {
+            order.append("second");
+            first.sub.unsubscribe(); // Reentrant unsubscribe must skip the earlier subscriber.
+            return false;
+        };
+        first.sub.subscribe(&first,{customType});
+        second.sub.subscribe(&second,{customType});
+        require(AppEventHub::subscriberCount(customType)==2
+            && AppEventHub::subscriberCount(QEvent::Paint)==0
+            && AppEventHub::subscriberCount(QEvent::MouseMove)==0,
+            "AppEventHub subscriber counts did not isolate event types");
+        QEvent ev(customType);
+        QCoreApplication::sendEvent(&target,&ev);
+        require(order==QStringList{"second"} && AppEventHub::subscriberCount(customType)==1,
+            "AppEventHub did not dispatch LIFO or honor reentrant unsubscription");
+        second.sub.unsubscribe();
+        require(AppEventHub::subscriberCount(customType)==0,
+            "AppEventHub retained a subscriber after unsubscribe");
+    }
     std::puts("PASS: shared pane identities, selector uniqueness, persistence roundtrip and legacy key compatibility");
 }

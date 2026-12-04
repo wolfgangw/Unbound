@@ -70,6 +70,7 @@ inline const QVector<ColorControlDescriptor> &colorControls() {
     return entries;
 }
 inline const ColorControlDescriptor *colorControl(const QString &name) {
+    if(name.isEmpty()) return nullptr;
     for(const auto &entry:colorControls()) if(entry.objectName==name) return &entry;
     return nullptr;
 }
@@ -170,11 +171,13 @@ inline const QVector<PaneDescriptor> &panes() {
     return entries;
 }
 inline const PaneDescriptor *find(const QString &objectName,const QString &pageName={}) {
+    if(objectName.isEmpty()) return nullptr;
     for(const auto &entry:panes()) if(entry.objectName==objectName
         && (pageName.isEmpty() || page(entry.page).objectName==pageName)) return &entry;
     return nullptr;
 }
 inline const PaneDescriptor *findSettingsKey(const QString &key) {
+    if(key.isEmpty()) return nullptr;
     for(const auto &entry:panes()) if(entry.settingsKey()==key) return &entry;
     return nullptr;
 }
@@ -184,6 +187,7 @@ inline QMap<QString,QString> sidebarNames() {
     return names;
 }
 inline QString pageForRoot(const QString &name) {
+    if(name.isEmpty()) return {};
     for(const auto &entry:pages())
         if(entry.supported && (entry.objectName==name || entry.paneRoot==name)) return entry.objectName;
     return {};

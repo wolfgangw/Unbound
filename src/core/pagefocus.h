@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QStackedWidget>
 #include <QTimer>
+#include "appeventhub.h"
 #include "windowinteraction.h"
 
 namespace Unbound {
@@ -14,18 +15,21 @@ class PageFocus : public QObject {
     struct Target { QPointer<QWidget> window, control; };
 public:
     PageFocus() {
-        qApp->installEventFilter(this);
+        m_events.subscribe(this,{QEvent::ApplicationDeactivate,QEvent::UngrabMouse,
+            QEvent::MouseButtonPress,QEvent::MouseButtonRelease,QEvent::NonClientAreaMouseButtonPress,
+            QEvent::KeyPress,QEvent::Wheel,WindowInteractionEvent::eventType(),
+            QEvent::Hide,QEvent::WindowActivate});
         connect(qApp,&QApplication::focusChanged,this,[this](QWidget *,QWidget *now) { remember(now); });
     }
-    ~PageFocus() override { if(qApp) qApp->removeEventFilter(this); }
-    void attach(QWidget *main) {
-        auto stack=main ? main->findChild<QStackedWidget *>("widgetStack_Panel") : nullptr;
-        if(m_main==main && m_stack==stack) return;
+    ~PageFocus() override = default;
+    void attach(QWidget *main,QStackedWidget *stack=nullptr) {
+        auto pages=stack ? stack : (main ? main->findChild<QStackedWidget *>("widgetStack_Panel") : nullptr);
+        if(m_main==main && m_stack==pages) return;
         cancel();
         if(m_stack) disconnect(m_stack,nullptr,this,nullptr);
-        m_main=main; m_stack=stack; m_targets.clear();
+        m_main=main; m_stack=pages; m_targets.clear();
         m_page=currentPage();
-        if(stack) connect(stack,&QStackedWidget::currentChanged,this,[this] { changed(); });
+        if(pages) connect(pages,&QStackedWidget::currentChanged,this,[this] { changed(); });
         remember(QApplication::focusWidget());
     }
 protected:
@@ -125,5 +129,6 @@ private:
     QString m_page;
     quint64 m_generation=0;
     bool m_pending=false,m_applying=false,m_mousePressed=false;
+    AppEventSubscription m_events;
 };
 }

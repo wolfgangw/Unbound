@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "appeventhub.h"
 #include "layouttransition.h"
 #include <QStackedWidget>
 
@@ -14,18 +15,16 @@ public:
     Factory presentation=[] {return makeLayoutTransitionPresentation();};
     PageTransition() {
 #ifdef UNBOUND_LAYOUT_TRANSITIONS
-        qApp->installEventFilter(this);
+        m_events.subscribe(this,{QEvent::Show,QEvent::Hide});
 #endif
     }
     ~PageTransition() override {
-#ifdef UNBOUND_LAYOUT_TRANSITIONS
-        if(qApp) qApp->removeEventFilter(this);
-#endif
+        m_events.unsubscribe();
         cancel("page_observer_destroyed");
     }
-    void attach(QWidget *window) {
+    void attach(QWidget *window,QStackedWidget *known=nullptr) {
 #ifdef UNBOUND_LAYOUT_TRANSITIONS
-        auto pages=window?window->findChild<QStackedWidget *>("widgetStack_Panel"):nullptr;
+        auto pages=known ? known : (window?window->findChild<QStackedWidget *>("widgetStack_Panel"):nullptr);
         if(main==window && stack==pages)return;
         cancel("page_stack_replaced");
         if(stack)disconnect(stack,nullptr,this,nullptr);
@@ -39,6 +38,7 @@ public:
         });
 #else
         Q_UNUSED(window);
+        Q_UNUSED(known);
 #endif
     }
 protected:
@@ -116,5 +116,6 @@ private:
     QPointer<QStackedWidget> stack;
     QPointer<LayoutTransition> transition;
     bool departed=false,attempted=false;
+    AppEventSubscription m_events;
 };
 }
