@@ -33,7 +33,7 @@ static int startForEdition(int edition)
     auto helperPath=ownPath.substr(0,slash)+L"\\Unbound.dll";
     auto helper=LoadLibraryExW(helperPath.c_str(),nullptr,
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    if(!helper) { FreeLibrary(own); state=-4; startupLog("Cannot load adjacent Unbound.dll",GetLastError()); return -4; }
+    if(!helper) { const DWORD err=GetLastError(); FreeLibrary(own); state=-4; startupLog("Cannot load adjacent Unbound.dll",err); return -4; }
     auto configure=reinterpret_cast<void (*)(int)>(GetProcAddress(helper,"UnboundSetResolveEdition"));
     if(configure) configure(resolveEdition.load());
     startupLog(resolveEdition==0 ? "Shortcut route: Free native actions" : resolveEdition==1 ? "Shortcut route: Studio scripts" : "Shortcut route: unknown edition; scripts retained");

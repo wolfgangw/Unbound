@@ -41,8 +41,8 @@ static int startForEdition(int edition)
         dispatch_async(dispatch_get_main_queue(),^{
             retainedHelper=dlopen(helper.fileSystemRepresentation,RTLD_NOW|RTLD_LOCAL);
             if (!retainedHelper) {
-                if (retainedLoader) { dlclose(retainedLoader); retainedLoader=nullptr; }
-                state=-4; unboundStartupLog(dlerror()); return;
+                const char *reason=dlerror();
+                state=-4; unboundStartupLog(reason ? reason : "dlopen failed"); return;
             }
             auto configure=reinterpret_cast<void (*)(int)>(dlsym(retainedHelper,"UnboundSetResolveEdition"));
             if(configure) configure(resolveEdition.load());
@@ -53,7 +53,6 @@ static int startForEdition(int edition)
             else if (result==2) { state=3; unboundStartupLog("Unbound controller already active; reused without duplicate UI"); }
             else {
                 dlclose(retainedHelper); retainedHelper=nullptr;
-                if (retainedLoader) { dlclose(retainedLoader); retainedLoader=nullptr; }
                 state=-5; unboundStartupLog("Lua helper rejected GUI-thread attachment");
             }
         });

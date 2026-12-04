@@ -200,8 +200,15 @@ public:
 protected:
     bool eventFilter(QObject *object, QEvent *event) override
     {
+        if (object==m_window && event->type()==QEvent::Destroy) {
+            ++m_gesture; m_releasePending=false; m_pendingTitleDrag=false;
+            m_active=m_button=m_nativeResize=m_resizePress=false;
+            m_frame.stop(); m_gridGuide.hide(); m_layout=nullptr;
+            mainResizeGesture(false);
+            return false;
+        }
         if (event->type()==QEvent::ApplicationDeactivate
-            || (object==m_window && (event->type()==QEvent::Hide || event->type()==QEvent::Destroy))) {
+            || (object==m_window && event->type()==QEvent::Hide)) {
             ++m_gesture; m_releasePending=false; m_pendingTitleDrag=false;
             if (m_active) finish(true);
         }
@@ -438,6 +445,8 @@ class CocoaGroupLevels {
     struct Entry { QPointer<QWidget> widget; NSWindow *window; NSInteger original; };
     QList<Entry> m_entries;
     QList<id> m_observers;
+    bool m_applying=false, m_hasPending=false;
+    QList<QPair<QWidget *,NSInteger>> m_pending;
 public:
     explicit CocoaGroupLevels(std::function<void(bool)> changed) {
         for(NSString *name in @[NSApplicationWillResignActiveNotification,
@@ -455,22 +464,40 @@ public:
         apply({});
     }
     void apply(const QList<QPair<QWidget *,NSInteger>> &desired) {
-        for(int i=m_entries.size()-1;i>=0;--i) {
-            const auto entry=m_entries[i];
-            bool keep=false;
-            for(const auto &item:desired)
-                if(entry.widget==item.first && nativeWindow(item.first)==entry.window) { keep=true; break; }
-            if(!keep) {
-                entry.window.level=entry.original;
-                [entry.window release]; m_entries.removeAt(i);
+        // Changing NSWindow.level can synchronously re-enter via AppKit/Qt
+        // callbacks. Serialize updates and remove before releasing each window.
+        if(m_applying) { m_pending=desired; m_hasPending=true; return; }
+        m_applying=true;
+        auto current=desired;
+        for(;;) {
+            for(int i=m_entries.size()-1;i>=0;--i) {
+                const auto entry=m_entries[i];
+                bool keep=false;
+                for(const auto &item:current)
+                    if(entry.widget==item.first && nativeWindow(item.first)==entry.window) { keep=true; break; }
+                if(!keep) {
+                    m_entries.removeAt(i);
+                    entry.window.level=entry.original;
+                    [entry.window release];
+                }
             }
+            if(!m_hasPending) {
+                for(const auto &item:current) {
+                    if(m_hasPending) break;
+                    if(auto window=nativeWindow(item.first)) {
+                        bool known=false;
+                        for(const auto &entry:m_entries) if(entry.window==window) {known=true;break;}
+                        if(!known) m_entries.append({item.first,[window retain],window.level});
+                        if(window.level!=item.second) window.level=item.second;
+                    }
+                }
+            }
+            if(!m_hasPending) break;
+            current=std::move(m_pending);
+            m_pending.clear();
+            m_hasPending=false;
         }
-        for(const auto &item:desired) if(auto window=nativeWindow(item.first)) {
-            bool known=false;
-            for(const auto &entry:m_entries) if(entry.window==window) {known=true;break;}
-            if(!known) m_entries.append({item.first,[window retain],window.level});
-            if(window.level!=item.second) window.level=item.second;
-        }
+        m_applying=false;
     }
 };
 WindowGroupActivation::WindowGroupActivation() : PaneWindowGroup(
@@ -479,13 +506,15 @@ WindowGroupActivation::WindowGroupActivation() : PaneWindowGroup(
     [](QWidget *widget) { if(auto window=nativeWindow(widget)) [window orderFront:nil]; }) {
     m_keyFocus=std::make_unique<CocoaKeyWindowFocus>([this](QWidget *window) {return member(window);});
     m_levels=std::make_unique<CocoaGroupLevels>([this](bool departing) {
-        if(departing) m_levels->apply({});
+        if(departing) { if(m_levels) m_levels->apply({}); }
         else {refreshLevels(); schedule();}
     });
 }
-WindowGroupActivation::~WindowGroupActivation() = default;
+WindowGroupActivation::~WindowGroupActivation() {
+    stopObserving();
+}
 void WindowGroupActivation::setWindow(QWidget *window) {
-    if(m_main!=window) m_levels->apply({});
+    if(m_main!=window && m_levels) m_levels->apply({});
     PaneWindowGroup::setWindow(window);
     refreshLevels();
 }
@@ -524,14 +553,14 @@ bool WindowGroupActivation::eventFilter(QObject *object,QEvent *event) {
     if(type==QEvent::Show && window && window->isWindow()
         && (window->isModal() || window->windowType()==Qt::Popup)) {
         if(!m_levelBlockers.contains(window)) m_levelBlockers.append(window);
-        m_levels->apply({});
+        if(m_levels) m_levels->apply({});
         return result;
     }
     if((type==QEvent::Hide || type==QEvent::Destroy) && window && m_levelBlockers.removeAll(window)>0) {
         scheduleLevels();
         return result;
     }
-    if(event->type()==QEvent::Hide)if(auto window=qobject_cast<QWidget *>(object))
+    if(event->type()==QEvent::Hide && m_keyFocus)if(auto window=qobject_cast<QWidget *>(object))
         if(window->isWindow() && ((window->property("unboundFloatingWindow").toBool() && member(window))
             || window->inherits("UiCinemaViewerDialog")))
             m_keyFocus->hostHidden(window->inherits("UiCinemaViewerDialog"));

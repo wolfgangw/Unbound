@@ -36,6 +36,7 @@ public:
             }
     }
 protected:
+    void stopObserving() { m_events.unsubscribe(); }
     QPointer<QWidget> m_main;
     bool m_raising=false;
     bool member(QWidget *window) const {
