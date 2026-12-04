@@ -633,9 +633,14 @@ static bool runMacFloatingResizeTest(QApplication &app) {
     peer.hide();
     window.setGeometry(original); settle(); start(NSMakePoint(1,10));
     setFrame(original.adjusted(60,0,0,-50)); settle();
-    // Exercise the host's explicit cancellation path without depending on
-    // synthetic key-event acceptance by the desktop session.
+    const QRect interrupted=window.geometry();
+    check(interrupted!=original,"Native resize did not change geometry before interruption");
     window.finishDeferredResize(false); settle(); end();
+    check(window.geometry()==interrupted,"Ending resize without settlement changed geometry");
+    window.setGeometry(original); settle(); start(NSMakePoint(1,10));
+    setFrame(original.adjusted(60,0,0,-50)); settle();
+    QEvent deactivate(QEvent::ApplicationDeactivate);
+    QApplication::sendEvent(qApp,&deactivate); settle(); end();
     check(window.geometry()==original,"Native pane resize cancellation lost the initial geometry");
     puts("PASS: native pane edges/corners including asymmetric insets, independent axes, fixed anchors, layout deferral, exact release, two-axis snapping and cancellation");
     return true;
