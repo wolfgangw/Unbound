@@ -44,6 +44,8 @@ file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/payload.rc" "205 RCDATA \"${UNBOUND_ROO
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/installer-name.txt" "${UNBOUND_INSTALLER_NAME}")
 file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/payload.rc" "206 RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/installer-name.txt\"\n")
 set_property(TARGET UnboundInstaller PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
+target_compile_options(UnboundInstaller PRIVATE $<$<CONFIG:Release>:/O1;/GF;/GL;/Gy;/Gw>)
+target_link_options(UnboundInstaller PRIVATE $<$<CONFIG:Release>:/LTCG;/OPT:REF;/OPT:ICF>)
 target_compile_definitions(UnboundInstaller PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(UnboundInstaller PRIVATE comctl32)
 add_executable(UnboundInstallerStateTests "${UNBOUND_ROOT}/tests/platforms/windows/installer/statetest.cpp")

@@ -35,8 +35,8 @@ if [[ "$runtime_build" != "$version" ]]; then app_name+=" ($runtime_build)"; fi
 app="$destination/$app_name.app"
 resources="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$resources/payload" "$resources/scripts/startup"
-xcrun clang++ -std=c++17 -fobjc-arc "${MAC_ARCH_FLAGS[@]}" -mmacosx-version-min=11.0 -framework AppKit \
-    -I"$build" \
+xcrun clang++ -std=c++17 -Os -fobjc-arc "${MAC_ARCH_FLAGS[@]}" -mmacosx-version-min=11.0 -framework AppKit \
+    -Wl,-dead_strip -I"$build" \
     "$root/src/platforms/macos/installer/main.mm" -o "$app/Contents/MacOS/UnboundInstaller"
 sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/${stamp//./}.$counter/g" \
     -e "s/@RUNTIME_BUILD@/$runtime_build/g" \
