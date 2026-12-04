@@ -6,7 +6,7 @@ Unbound lets you undock and rearrange DaVinci Resolve panels and viewers.
 
 ## How to use
 
-Unbound supports a range of panels and viewers on the Edit, Color and Fairlight pages (more to come).
+Unbound supports a range of panels and viewers on the Media, Edit, Color and Fairlight pages.
 You can arrange them across your displays, resize them, snap them alongside one another.
 
 - An Unbound button in each supported panel header lets you undock/dock.
@@ -39,7 +39,7 @@ between sessions.
 - be lightweight
 - keep it simple
 
-Ideally, Unbound would render itself obsolete because BM devs may agree with its design and ship
+Ideally, Unbound would render itself obsolete because BM devs may agree with the design and ship
 the feature natively. I think that would be a wonderful outcome.
 
 ## How does it work?
@@ -94,7 +94,6 @@ unrelated weird stuff. My name is on it. I stand behind it and I will take care 
 
 ## Discussion, articles, testimonials
 
-- [Unbound thread on Blackmagic's user forum](https://forum.blackmagicdesign.com/viewtopic.php?f=21&t=240898)
 - [Digital Production](https://digitalproduction.com/) has an entertaining article on Unbound: [Unbound: Resolve’s Panels Get Their Own Place](https://digitalproduction.com/2026/11/09/unbound-davinci-resolve-floating-panels/) (_Bela Beier, Nov 9 2026_)
 - [TutKit.com](https://www.tutkit.com/en) has a kind note on Unbound: [Unbound turns panels in DaVinci Resolve into freely movable windows](https://www.tutkit.com/en/news/1021-unbound-resolve-floating-panels) (_Stefan Petri, Nov 10 2026_)
 
