@@ -91,13 +91,16 @@ private:
                 if(generation!=m_generation)return;
                 m_queued=false;
                 if(m_returning && m_page && m_page->isVisible()) {
-                    QScopedValueRollback<bool> applying(m_applying,true);
+                    const QPointer<ColorToolSelection> alive(this);
+                    m_applying=true;
                     const auto selected=m_selected;
                     for(auto button:selected) {
-                        if(generation!=m_generation)break;
+                        if(!alive || generation!=m_generation || !m_page)break;
                         if(button && button->isVisibleTo(m_page) && button->isEnabled()
                             && !button->isChecked())button->click();
                     }
+                    if(!alive)return;
+                    m_applying=false;
                 }
                 if(generation==m_generation)m_work.clear();
             });

@@ -151,6 +151,12 @@ static void testColorDividerGestures() {
     QEvent ungrab(QEvent::UngrabMouse);QApplication::sendEvent(handle,&ungrab);settle();
     require(!handle->pressed && main.updatesEnabled() && page.updatesEnabled() && host.updatesEnabled() && mode.isChecked(),
         "Mouse-grab loss left native gesture or repaint suspended");
+    // Destroying the active divider handle mid-drag must not dispatch events into it or freeze repaint.
+    auto victim=handles.last();
+    start=victim->mapToGlobal(QPoint(3,30));send(victim,QEvent::MouseButtonPress,start);waitForPress(victim);
+    delete victim;settle();
+    require(main.updatesEnabled() && page.updatesEnabled() && host.updatesEnabled(),
+        "Destroying an active Color divider handle left repaint frozen");
     start=handle->mapToGlobal(QPoint(3,30));send(handle,QEvent::MouseButtonPress,start);adapter.stop();settle();
     require(main.updatesEnabled() && page.updatesEnabled() && host.updatesEnabled() && !handle->pressed,"Docking with queued gesture left repaint frozen");
     std::puts("PASS: Color native divider deferred input, all three widths, repaint cleanup, app/page interruption and docking");

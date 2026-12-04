@@ -455,11 +455,15 @@ public:
                 && m_host->layout() == m_layout);
         if (!layoutIntact || (!m_nativePalette && !m_placeholder))
             return QStringLiteral("Resolve changed this pane's layout. Restart Resolve to reset the experiment.");
-        if(m_clipsAdapter)m_clipsAdapter->prepareModeChange();
-        static_cast<PaneFloatingWindow *>(m_host.data())->finishDeferredResize();
-        rememberGeometry();
+        const QPointer<SidebarFloatSession> alive(this);
         m_restoring = true;
+        disconnect(m_destroyConnection);
+        if(m_clipsAdapter)m_clipsAdapter->prepareModeChange();
+        if(!alive) return {};
+        if(m_host) static_cast<PaneFloatingWindow *>(m_host.data())->finishDeferredResize();
+        if(m_host) rememberGeometry();
         m_metadataSpace.reset();
+        if(!alive) return {};
         delete m_timelineHeader; m_timelineHeader=nullptr;
         stopColorToolActivation();
         stopActivationBridge();
@@ -467,16 +471,31 @@ public:
         const bool nativePalette=bool(m_nativePalette);
         if(nativePalette) {
             delete m_placeholder.data();
-            if(!m_nativePalette->stop()) {
-                if(m_slot->objectName()!=QLatin1String("scopesWidget")) {
-                    auto placeholder=new QLabel(QStringLiteral("%1 is floating.").arg(m_host->windowTitle()),m_slot);
-                    placeholder->setObjectName(QStringLiteral("unboundSidebarPlaceholder"));
-                    placeholder->setAlignment(Qt::AlignCenter);
-                    m_placeholder=placeholder; m_layout->addWidget(placeholder); placeholder->show();
+            const bool stopped=m_nativePalette->stop();
+            if(!alive) return {};
+            if(!stopped) {
+                if(m_slot && m_host) {
+                    if(m_slot->objectName()!=QLatin1String("scopesWidget") && m_layout) {
+                        auto placeholder=new QLabel(QStringLiteral("%1 is floating.").arg(m_host->windowTitle()),m_slot);
+                        placeholder->setObjectName(QStringLiteral("unboundSidebarPlaceholder"));
+                        placeholder->setAlignment(Qt::AlignCenter);
+                        m_placeholder=placeholder; m_layout->addWidget(placeholder); placeholder->show();
+                    }
+                    m_expandGuard=new ColorExpandGuard(m_host,this);
+                    m_destroyConnection = connect(m_slot, &QObject::destroyed, this, [this]() {
+                        if (m_root) m_root->removeEventFilter(this);
+                        if (m_host) { m_host->hide(); m_host->deleteLater(); }
+                        clear();
+                    });
+                    m_restoring=false;
+                    return QStringLiteral("DaVinci Resolve could not return this palette; it remains floating.");
                 }
-                m_expandGuard=new ColorExpandGuard(m_host,this);
+                // Slot or host vanished during stop(); retire the session cleanly.
+                auto survivingHost=m_host.data();
+                clear();
+                if(survivingHost) { survivingHost->hide(); survivingHost->deleteLater(); }
                 m_restoring=false;
-                return QStringLiteral("DaVinci Resolve could not return this palette; it remains floating.");
+                return {};
             }
             delete m_nativePalette; m_nativePalette=nullptr;
         }
@@ -484,22 +503,22 @@ public:
         restoreModeSizes();
         restoreWheelsPolicy();
         if (m_root) m_root->removeEventFilter(this);
-        disconnect(m_destroyConnection);
-        m_host->removeEventFilter(this);
+        if (m_host) m_host->removeEventFilter(this);
         if (m_nativeLayout) {
-            m_content->removeEventFilter(this);
-            if(!m_contentReturned) m_hostLayout->removeWidget(m_content);
+            if (m_content) m_content->removeEventFilter(this);
+            if (!m_contentReturned && m_hostLayout && m_content) m_hostLayout->removeWidget(m_content);
             delete m_placeholder.data();
-            if(!m_contentReturned) addNativeContent(m_content);
-            m_content->setVisible(!m_contentWasHidden);
+            if (!m_contentReturned && m_content && m_slot) addNativeContent(m_content);
+            if (m_content) m_content->setVisible(!m_contentWasHidden);
         } else if(!nativePalette) {
             delete m_placeholderLayout.data();
             delete m_placeholder.data();
-            m_layoutSlot->setLayout(m_layout);
+            if (m_layoutSlot && m_layout) m_layoutSlot->setLayout(m_layout);
         }
         if(m_clipsAdapter) m_clipsAdapter->stop();
-        m_layout->activate();
-        if (m_splitter) {
+        if(!alive) return {};
+        if (m_layout) m_layout->activate();
+        if (m_splitter && m_slot) {
             m_slot->removeEventFilter(this);
             m_slot->setVisible(!m_slotWasHidden);
             bool sameChildren = m_splitter->count() == m_splitterWidgets.size();
@@ -510,8 +529,10 @@ public:
         // Other sidebar slots retain their current toolbar visibility.
         auto host = m_host.data();
         clear();
-        host->hide();
-        host->deleteLater();
+        if (host) {
+            host->hide();
+            host->deleteLater();
+        }
         m_restoring = false;
         return QString();
     }
@@ -688,15 +709,19 @@ private:
         m_recoveringGraph=true;
         m_contentReturned=returned;
         if(returned) {
-            m_nativeLayout->removeWidget(m_placeholder);
-            m_placeholder->hide();
+            if(m_placeholder) {
+                m_nativeLayout->removeWidget(m_placeholder);
+                m_placeholder->hide();
+            }
             m_hostLayout->removeWidget(m_content);
             addNativeContent(m_content);
         } else {
             m_nativeLayout->removeWidget(m_content);
             m_hostLayout->addWidget(m_content);
-            addNativeContent(m_placeholder);
-            m_placeholder->show();
+            if(m_placeholder) {
+                addNativeContent(m_placeholder);
+                m_placeholder->show();
+            }
         }
         m_content->show();
         m_recoveringGraph=false;

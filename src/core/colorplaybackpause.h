@@ -167,18 +167,23 @@ public:
         if(!forward->isChecked() && !reverse->isChecked())return {};
         if(forward->isChecked()==reverse->isChecked())return {};
         if(!stop->isEnabled())return {};
-        auto transaction=new ColorPlaybackPause(page,stop->parentWidget(),stop,forward,reverse);
+        QPointer<ColorPlaybackPause> transaction=new ColorPlaybackPause(page,stop->parentWidget(),stop,forward,reverse);
         transaction->m_resume=reverse->isChecked()?reverse:forward;
         const auto actions=page->window()->findChildren<QAction *>(reverse->isChecked()?"controlPlayReverse":"controlPlayForward");
         if(actions.size()==1)transaction->m_faster=actions.first();
         const auto labels=player->findChildren<QLabel *>("labelPlaySpeed");
         if(labels.size()==1)transaction->m_speedLabel=labels.first();
         transaction->m_speed=transaction->displayedSpeed();
-        if(!transaction->m_resume->isEnabled()) {delete transaction;return {};}
-        transaction->m_ownCommand=true;stop->click();transaction->m_ownCommand=false;
+        if(!transaction->m_resume->isEnabled()) {delete transaction.data();return {};}
+        transaction->m_ownCommand=true;stop->click();
+        if(!transaction)return {};
+        transaction->m_ownCommand=false;
         // A checked Stop alone could be the button's own toggle. Require the
         // native handler to clear both directional buttons as well.
-        if(!transaction->stopped()) {delete transaction;return {};}
+        if(transaction->m_cancelled || !transaction->stopped()) {
+            if(!transaction->m_cancelled) delete transaction.data();
+            return {};
+        }
         active()=transaction;
         transaction->m_work.set(page);
 

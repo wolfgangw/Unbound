@@ -102,5 +102,28 @@ void testLayoutCommands() {
     QTimer::singleShot(3100,&loop,&QEventLoop::quit);loop.exec();
     require(!gate.busy(),"Persistent native correction permanently locked commands");
     require(gate.run(&main,action).isEmpty() && calls==3,"Bounded correction could not be superseded");
+    // If a nested event loop inside operation() outlives the initial deadline,
+    // post-operation settlement must re-arm its deadline so churn cannot lock out commands.
+    pending=false;
+    QTimer::singleShot(200,&loop,&QEventLoop::quit);loop.exec();
+    require(!gate.busy(),"Gate failed to settle before nested deadline check");
+    QTimer churn;
+    churn.setInterval(50);
+    QObject::connect(&churn,&QTimer::timeout,&main,[&] {
+        QEvent event(QEvent::LayoutRequest);
+        QCoreApplication::sendEvent(&main,&event);
+    });
+    require(gate.run(&main,[&]() -> QString {
+        QEventLoop nested;
+        QTimer::singleShot(3100,&nested,&QEventLoop::quit);
+        nested.exec();
+        QEvent event(QEvent::LayoutRequest);
+        QCoreApplication::sendEvent(&main,&event);
+        churn.start();
+        return {};
+    }).isEmpty(),"Nested operation was rejected");
+    QTimer::singleShot(3200,&loop,&QEventLoop::quit);loop.exec();
+    churn.stop();
+    require(!gate.busy(),"Deadline expiry during operation() permanently locked LayoutCommandGate under layout churn");
     std::puts("PASS: command ABI validation, bounded concurrent admission, stale cancellation, reentrancy, burst rejection and settlement without replay");
 }

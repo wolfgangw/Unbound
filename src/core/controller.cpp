@@ -611,6 +611,7 @@ private:
         if (!Catalogue::pageForRoot(name).isEmpty() && !m_pages.contains(widget)) {
             m_pages.insert(widget);
             if(const auto pane=Catalogue::find(Unbound::PageScopes::nativeName(),name)) {
+                delete m_scopes.take(name).data();
                 auto scopes=new Unbound::PageScopes(m_window,widget,m_settings,*pane);
                 m_scopes.insert(name,scopes);
                 scopes->report=[this](const QString &message){settingsError(message);};
@@ -1130,12 +1131,13 @@ private:
         if (QCoreApplication::closingDown() || QApplication::activeModalWidget()) return;
         if(!m_colorTools && m_window)if(auto page=m_window->findChild<QWidget *>("WStackPage_Color")) {
             m_colorTools=new Unbound::ColorToolSelection(page,this);
+            const QPointer<Controller> owner(this);
             m_colorTray=new Unbound::ColorToolTray(page,
-                [this](const QString &name) { return m_candidates.value(name).data(); },
-                [this](const QString &name) -> QWidget * {
-                    auto session=m_sessions.value(name);
+                [owner](const QString &name) { return owner ? owner->m_candidates.value(name).data() : nullptr; },
+                [owner](const QString &name) -> QWidget * {
+                    auto session=owner ? owner->m_sessions.value(name) : nullptr;
                     return session ? session->floatingWindow() : nullptr;
-                },[this] { return colorViewerWindow(); },this);
+                },[owner] { return owner ? owner->colorViewerWindow() : nullptr; },this);
             m_colorTools->displayedSelector=[this](const QString &name) {
                 return m_colorTray ? m_colorTray->displayedSelector(name) : name;
             };

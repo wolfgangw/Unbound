@@ -783,6 +783,21 @@ void testAuxiliaryPageContext() {
         require(viewer.geometry()==QRect(0,0,630,600) && slot.isVisible(),
             "Revealing Metadata dropped the active MediaRowSpace height");
     }
+    // Reentrant teardown during MediaMetadataSpace::measure()'s native click must not UAF or leave updates disabled.
+    {
+        QWidget mediaPage;
+        QWidget regions(&mediaPage), viewer(&regions), slot(&regions);
+        QToolButton demand(&mediaPage);
+        demand.setCheckable(true);
+        regions.resize(640,200); mediaPage.show(); demand.setChecked(true);
+        std::unique_ptr<MediaMetadataSpace> allocation(new MediaMetadataSpace(&slot,&mediaPage,&demand));
+        QObject::connect(&demand,&QToolButton::toggled,&regions,[&](bool on) {
+            if(on) allocation.reset();
+        });
+        allocation->setExpanded(false);
+        require(!allocation && regions.updatesEnabled(),
+            "Reentrant MediaMetadataSpace teardown during measure() left updates disabled");
+    }
     const QString metadataKey="Media/frameMediaPageMetadataWidget";
     PaneSettings seed;
     require(seed.saveFloating("Media/frameMediaPageVideoPlayers",true).isEmpty()

@@ -67,6 +67,7 @@ private:
   if(!intact())return false;
   auto hide=m_dialog->findChild<QAbstractButton *>("btnHide");
   if((docking || !m_outsideVisible) && hide && !hide->isEnabled())return false;
+  const QPointer<NativeScopesContent> alive(this);
   m_stopping=true;m_dialog->removeEventFilter(this);
   // Resolve updates its global Scopes visibility on the native hide path.
   // Close while still embedded/visible: reparenting or hiding the host first
@@ -75,6 +76,7 @@ private:
    if(hide)hide->click();
    else if(auto dialog=qobject_cast<QDialog *>(m_dialog.data()))dialog->reject();
    else m_dialog->close();
+   if(!alive)return false;
    if(!m_dialog || !m_dialog->isHidden()) {
     if(m_dialog)m_dialog->installEventFilter(this);
     m_stopping=false;return false;
@@ -84,18 +86,24 @@ private:
   delete m_expandGuard;m_expandGuard=nullptr;
   disconnect(m_destroyed);
   if(m_slot) m_slot->setProperty("unboundNativeScopes",QVariant());
-  if(m_host && m_host->layout()) m_host->layout()->removeWidget(m_dialog);
-  m_dialog->setParent(m_parent,m_flags);m_dialog->setMinimumSize(m_minimum);
+  if(m_host && m_host->layout() && m_dialog) m_host->layout()->removeWidget(m_dialog);
+  if(!m_dialog) { m_stopping=false; return false; }
+  m_dialog->setParent(m_parent,m_flags);
+  if(!alive || !m_dialog) { if(alive) m_stopping=false; return false; }
+  m_dialog->setMinimumSize(m_minimum);
   m_dialog->setGeometry(m_geometry);
   if(!docking && m_outsideVisible) {
    m_dialog->setAttribute(Qt::WA_ShowWithoutActivating);m_dialog->show();
+   if(!alive)return true;
    // Native Show restores its own last position, which may now be the
    // embedded (0,0). Apply the retained top-level placement after that handler.
-   m_dialog->setGeometry(m_geometry);
-   m_dialog->setAttribute(Qt::WA_ShowWithoutActivating,m_showWithoutActivating);
+   if(m_dialog) {
+    m_dialog->setGeometry(m_geometry);
+    m_dialog->setAttribute(Qt::WA_ShowWithoutActivating,m_showWithoutActivating);
+   }
    m_suspended=true;return true;
   }
-  m_dialog->setAttribute(Qt::WA_ShowWithoutActivating,m_showWithoutActivating);
+  if(m_dialog) m_dialog->setAttribute(Qt::WA_ShowWithoutActivating,m_showWithoutActivating);
   if(m_dialog && m_dialog->parentWidget()==m_parent && !m_dialog->isVisible()) {
    m_suspended=!docking;return true;
   }

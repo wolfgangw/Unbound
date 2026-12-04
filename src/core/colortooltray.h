@@ -141,14 +141,20 @@ protected:
         if (object==m_page && type==QEvent::Show) m_departingChoices.clear();
         if (!m_observing || m_busy || !m_page || !m_region) return false;
         if ((type==QEvent::Move || type==QEvent::Resize || type==QEvent::Show || type==QEvent::Hide) && m_watched.contains(object)) {
-            for (const auto &p:m_presentations) {
-                if (!p.anchor || !p.surface || !object->isWidgetType()) continue;
+            const QPointer<ColorToolTray> alive(this);
+            const auto presentations=m_presentations;
+            for (const auto &p:presentations) {
+                if (!alive || !m_region || !p.anchor || !p.surface || !object->isWidgetType()) continue;
                 auto w=static_cast<QWidget *>(object);
                 if (w!=p.anchor && !w->isAncestorOf(p.anchor)) continue;
                 if (!m_region->isAncestorOf(p.anchor)) { scheduleCleanup(); continue; }
                 if (p.anchor->isVisibleTo(m_region) && m_region->isVisible()) {
-                    p.surface->setGeometry(bounds(p.anchor)); p.surface->show(); p.surface->raise();
-                } else { p.surface->hide(); scheduleCleanup(); }
+                    p.surface->setGeometry(bounds(p.anchor));
+                    if (!alive || !p.surface) continue;
+                    p.surface->show();
+                    if (!alive || !p.surface) continue;
+                    p.surface->raise();
+                } else { p.surface->hide(); if (alive) scheduleCleanup(); }
             }
             return false;
         }
@@ -338,7 +344,11 @@ private:
         p.surface->hide();
         if (p.layout && p.surface->layout()==p.layout && p.holder) {
             // Never destroy Resolve's controls if it replaced the holder layout.
-            if (p.holder->layout()) { p.surface->setParent(p.holder); return; }
+            if (p.holder->layout()) {
+                for (auto picker:p.surface->findChildren<PrimariesPickerActivation *>(QString(),Qt::FindDirectChildrenOnly))
+                    delete picker;
+                p.surface->setParent(p.holder); return;
+            }
             p.holder->setLayout(p.layout);
         }
         delete p.surface.data();

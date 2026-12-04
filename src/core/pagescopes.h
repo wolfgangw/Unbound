@@ -34,6 +34,8 @@ public:
     ~PageScopes() override {
         m_stopping=true;flushGeometry();
         const bool released=release();
+        if(m_button) m_button->contextMenu={};
+        delete m_mainGeometry.data(); m_mainGeometry=nullptr;
         if(m_page)m_page->removeEventFilter(this);
         if(m_host) {
             m_host->removeEventFilter(this);
@@ -190,7 +192,8 @@ private:
         m_button->setIcon(QIcon(new UndockIconEngine));m_button->setIconSize(QSize(20,20));
         m_button->setFixedSize(20,20);m_button->setCheckable(true);m_button->setFocusPolicy(Qt::NoFocus);
         m_button->setFloatingState(true);m_button->setToolTip("Click to close; drag to move");m_button->setAccessibleName("Close Scopes");
-        m_button->contextMenu=[this](QWidget *button,const QPoint &position){if(contextMenu)contextMenu(button,position);};
+        const QPointer<PageScopes> self(this);
+        m_button->contextMenu=[self](QWidget *button,const QPoint &position){if(self && self->contextMenu)self->contextMenu(button,position);};
         connect(m_button,&QToolButton::clicked,this,[this]{close();});
         row->insertWidget(row->indexOf(anchor),m_button,0,Qt::AlignVCenter);m_button->show();
         m_drag=new PaneHeaderDrag(title,this);
@@ -203,8 +206,8 @@ private:
         if(geometry.isEmpty())centerNewPane(m_host,panePlacementWorkArea(m_page));
         else applyGeometry(geometry);
         ensureReachablePaneGeometry(m_host);
-        if(!m_mainGeometry)m_mainGeometry=new PaneMainResizeGeometry(m_host,m_main,[this](const QByteArray &bytes){
-            if(m_host){m_host->restoreGeometry(bytes);restoreReachablePaneClientGeometry(m_host,bytes);}
+        if(!m_mainGeometry)m_mainGeometry=new PaneMainResizeGeometry(m_host,m_main,[self](const QByteArray &bytes){
+            if(self && self->m_host){self->m_host->restoreGeometry(bytes);restoreReachablePaneClientGeometry(self->m_host,bytes);}
         });
         flushGeometry();
     }

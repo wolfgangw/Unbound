@@ -99,13 +99,16 @@ private:
         m_host=host;
         m_attaching=true;
         host->setProperty("unboundUndockDragging",true);
+        const QPointer<PaneUndockDrag> alive(this);
         // A pull-out gesture always creates a movable normal window, retaining
         // the restored normal size if the saved state was maximized/fullscreen.
         if(host->isMaximized() || host->isFullScreen()) host->showNormal();
-        if(m_done || !host || !button) return;
+        if(!alive || m_done) return;
+        if(!host || !button) { finish(true); return; }
         if(host->layout()) host->layout()->activate();
         WindowInteractionEvent::notify(host);
-        if(m_done || !host || !button) return;
+        if(!alive || m_done) return;
+        if(!host || !button) { finish(true); return; }
         host->move(host->pos()+(m_released ? m_releasePosition : QCursor::pos())-button->mapToGlobal(m_offset));
         // Keep the pulled pane visible without activation's synchronous native
         // accessibility work interrupting pointer movement.

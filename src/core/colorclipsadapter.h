@@ -54,44 +54,67 @@ class ColorClipsAdapter final : public QObject {
 
     void finishDivider(bool resume=true) {
         if(!m_drag) return;
+        const QPointer<ColorClipsAdapter> alive(this);
         ++m_dragGeneration;
         m_waitingInput.clear();
         disconnect(m_dragDestroyed);
+        const bool nativePressed=m_nativePressed;
+        const bool prepared=m_dragPrepared;
+        const QPointer<QWidget> dragTarget=m_dragTarget;
+        const QPoint dragGlobal=m_dragGlobal;
+        const QPointer<QWidget> repaintWindow=m_repaintWindow;
+        const QPointer<QWidget> host=m_host;
+        const bool mainUpdates=m_mainUpdates,hostUpdates=m_hostUpdates;
+        auto presentation=std::move(m_presentation);
+        m_drag=false;m_nativePressed=false;m_dragPrepared=false;
+        m_dragTarget=nullptr;m_repaintWindow=nullptr;
+        m_mainUpdates=false;m_hostUpdates=false;
+        m_dragEvents.unsubscribe();
+        delete m_dragGuide.data();m_dragGuide=nullptr;
+        // Always unfreeze Resolve's main/host backing stores even if native
+        // event delivery destroys this adapter reentrantly.
+        struct RestorePresentation {
+            QPointer<QWidget> repaintWindow,host;
+            bool mainUpdates,hostUpdates,prepared;
+            std::unique_ptr<WindowPresentationHold> presentation;
+            ~RestorePresentation() {
+                if(repaintWindow && mainUpdates) repaintWindow->setUpdatesEnabled(true);
+                if(host && hostUpdates) host->setUpdatesEnabled(true);
+                if(presentation) {
+                    if(prepared) presentation->release();
+                    presentation.reset();
+                }
+            }
+        } restore{repaintWindow,host,mainUpdates,hostUpdates,prepared,std::move(presentation)};
         m_busy=true;
         // End only the native gesture we started; queued input from an aborted
         // gesture is discarded by generation below.
-        if(m_nativePressed && m_dragTarget) {
-            QMouseEvent release(QEvent::MouseButtonRelease,m_dragTarget->mapFromGlobal(m_dragGlobal),
-                m_dragGlobal,Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
-            QCoreApplication::sendEvent(m_dragTarget,&release);
+        if(nativePressed && dragTarget) {
+            QMouseEvent release(QEvent::MouseButtonRelease,dragTarget->mapFromGlobal(dragGlobal),
+                dragGlobal,Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+            QCoreApplication::sendEvent(dragTarget,&release);
+            if(!alive) return;
         }
-        m_nativePressed=false;
-        delete m_dragGuide.data();m_dragGuide=nullptr;
-        if(m_dragPrepared)m_sidebars.captureDraggedWidths();
-        m_drag=false;m_dragTarget=nullptr;
-        m_dragEvents.unsubscribe();
+        if(prepared) m_sidebars.captureDraggedWidths();
         m_suspended=false;
-        if(resume && m_dragPrepared && m_enabled && m_page && m_page->isVisible() && m_mode) {
+        if(resume && prepared && m_enabled && m_page && m_page->isVisible() && m_mode) {
             if(!m_mode->isChecked()) m_mode->click();
+            if(!alive) return;
             if(m_controls && !m_controls->isChecked()) m_controls->click();
+            if(!alive) return;
             if(m_region) {m_nativeAllocation=m_region->geometry();m_appliedRegion=m_nativeAllocation;}
-        } else if(resume && m_dragPrepared) m_returning=true;
+        } else if(resume && prepared) m_returning=true;
         m_busy=false;
         if(resume) {apply();schedule();}
-        if(m_repaintWindow && m_mainUpdates) m_repaintWindow->setUpdatesEnabled(true);
-        m_repaintWindow=nullptr;
-        if(m_host && m_hostUpdates) m_host->setUpdatesEnabled(true);
-        m_mainUpdates=false;m_hostUpdates=false;
-        if(m_presentation) {
-            if(m_dragPrepared)m_presentation->release();
-            m_presentation.reset();
-        }
-        m_dragPrepared=false;
     }
     bool dividerEvent(QObject *object,QEvent *event) {
         const auto type=event->type();
+        const QPointer<ColorClipsAdapter> alive(this);
         if(m_drag && (type==QEvent::ApplicationDeactivate ||
-            (object==m_page && type==QEvent::Hide))) finishDivider();
+            (object==m_page && type==QEvent::Hide))) {
+            finishDivider();
+            if(!alive) return false;
+        }
         if(m_drag && object==m_dragTarget && type==QEvent::UngrabMouse) {
             const auto generation=m_dragGeneration;
             QTimer::singleShot(0,this,[this,generation] {
@@ -105,7 +128,10 @@ class ColorClipsAdapter final : public QObject {
             if(!m_dragTarget) return false;
             m_drag=true;m_suspended=true;++m_dragGeneration;
             m_dragEvents.subscribe(this,{QEvent::MouseMove,QEvent::MouseButtonRelease,QEvent::UngrabMouse});
-            m_dragDestroyed=connect(m_dragTarget,&QObject::destroyed,this,[this] {finishDivider();});
+            // Never dispatch QWidget methods or sendEvent() into a widget mid-destruction.
+            m_dragDestroyed=connect(m_dragTarget,&QObject::destroyed,this,[this] {
+                m_dragTarget=nullptr;m_nativePressed=false;finishDivider();
+            });
             // Freeze the backing-store owner, not just its page: native mode
             // changes may otherwise repaint the ancestor over the frozen content.
             m_repaintWindow=m_page->window();
@@ -118,7 +144,6 @@ class ColorClipsAdapter final : public QObject {
             if(m_hostUpdates)m_host->setUpdatesEnabled(false);
             m_presentation=makeWindowPresentationHold();
             const auto generation=m_dragGeneration;
-            QPointer<ColorClipsAdapter> alive(this);
             m_presentation->begin({m_repaintWindow,m_host},[alive,generation](bool ready) {
                 if(!alive || !alive->m_drag || generation!=alive->m_dragGeneration)return;
                 if(!ready || !alive->m_mode) {
@@ -137,6 +162,7 @@ class ColorClipsAdapter final : public QObject {
                 alive->m_waitingInput.clear();
                 for(const auto &input:waiting)QTimer::singleShot(0,alive,input);
             });
+            if(!alive) return false;
         }
         if(!m_drag || object!=m_dragTarget || (type!=QEvent::MouseButtonPress &&
             type!=QEvent::MouseMove && type!=QEvent::MouseButtonRelease)) return false;
@@ -154,6 +180,7 @@ class ColorClipsAdapter final : public QObject {
             m_busy=true;QCoreApplication::sendEvent(m_dragTarget,&copy);
             if(!alive) return;
             m_busy=false;
+            if(!m_drag || generation!=m_dragGeneration) return;
             if(m_dragGuide && m_dragTarget) {
                 const int x=m_dragTarget->mapToGlobal(QPoint(m_dragTarget->width()/2,0)).x();
                 m_dragGuide->move(x-1,m_dragGuide->y());
@@ -211,26 +238,31 @@ class ColorClipsAdapter final : public QObject {
         // This action belongs to Lightbox. Outside that mode Resolve attempts
         // an implicit re-entry, which can be rejected during playback and leave
         // its toolbar inconsistent with the unchecked mode button.
+        const QPointer<ColorClipsAdapter> alive(this);
         if(!m_mode->isChecked()) m_mode->click();
-        if(!m_mode->isChecked()) return false;
+        if(!alive || !m_mode || !m_mode->isChecked() || !m_controls) return false;
         m_controls->click();
-        return m_controls->isChecked()==m_originalControls;
+        return alive && m_controls && m_controls->isChecked()==m_originalControls;
     }
     void restoreMode() {
         if(!m_restorePending || !m_page || !m_page->isVisible() || !m_mode || !m_controls) return;
+        const QPointer<ColorClipsAdapter> alive(this);
         if(m_mode->isChecked()!=m_originalMode || m_controls->isChecked()!=m_originalControls)
             prepareModeChange();
+        if(!alive || !m_mode) return;
         m_busy=true;
         // Controls must be restored while their native Lightbox is still open.
         if(!restoreControls()) {
+            if(!alive) return;
             m_busy=false;
             m_restoreWork.clear();
             ColorPlaybackPause::cancelActive("clips_controls_rejected");
             m_playbackHold.reset();
             return;
         }
-        if(m_mode->isChecked()!=m_originalMode) m_mode->click();
-        m_restorePending=m_mode->isChecked()!=m_originalMode;
+        if(m_mode && m_mode->isChecked()!=m_originalMode) m_mode->click();
+        if(!alive) return;
+        m_restorePending=m_mode && m_mode->isChecked()!=m_originalMode;
         if(!m_restorePending) m_restoreWork.clear();
         else { m_restoreWork.clear(); ColorPlaybackPause::cancelActive("clips_mode_rejected"); m_playbackHold.reset(); }
         m_busy=false;
@@ -322,10 +354,13 @@ public:
         m_sidebars.capture(m_page,m_root,this,[this] {schedule();});
         m_toolbar=new ColorClipsToolbar(this);
         if(!m_toolbar->start(m_page)) {delete m_toolbar;m_toolbar=nullptr;}
-        if(!m_suspended && !m_mode->isChecked()) m_mode->click();
-        if(!m_suspended && !m_mode->isChecked())ColorPlaybackPause::cancelActive("clips_entry_rejected");
-        if(!m_suspended && m_mode->isChecked() && !m_controls->isChecked()) m_controls->click();
-        m_nativeAllocation=m_region->geometry();
+        const QPointer<ColorClipsAdapter> alive(this);
+        if(!m_suspended && m_mode && !m_mode->isChecked()) m_mode->click();
+        if(!alive) return;
+        if(!m_suspended && (!m_mode || !m_mode->isChecked()))ColorPlaybackPause::cancelActive("clips_entry_rejected");
+        if(!m_suspended && m_mode && m_mode->isChecked() && m_controls && !m_controls->isChecked()) m_controls->click();
+        if(!alive) return;
+        m_nativeAllocation=m_region ? m_region->geometry() : QRect();
         m_appliedRegion=m_nativeAllocation;
         m_initializing=false; m_busy=false;
         m_initializeWork.clear();
@@ -369,23 +404,28 @@ public:
         // Routine restoration may ask to resume while native gesture layout is
         // still pending. The gesture owns that suspension until it finishes.
         if(m_drag && !suspend) return true;
+        const QPointer<ColorClipsAdapter> alive(this);
         finishDivider(false);
-        if(!m_enabled || !m_mode || !m_page || !m_page->isVisible() || m_suspended==suspend) return true;
+        if(!alive || !m_enabled || !m_mode || !m_page || !m_page->isVisible() || m_suspended==suspend) return true;
         prepareModeChange();
+        if(!alive || !m_mode) return false;
         m_suspended=suspend; m_busy=true;
         // Suspension precedes docking during recall. Restore the outgoing
         // controls choice now, while its native Lightbox context still exists.
         if(suspend && !restoreControls()) {
+            if(!alive) return false;
             m_busy=false;m_suspended=false;
             ColorPlaybackPause::cancelActive("clips_controls_rejected");m_playbackHold.reset();return false;
         }
-        if(m_mode->isChecked()==suspend) m_mode->click();
-        if(m_mode->isChecked()==suspend) {
+        if(m_mode && m_mode->isChecked()==suspend) m_mode->click();
+        if(!alive) return false;
+        if(!m_mode || m_mode->isChecked()==suspend) {
             m_busy=false;m_suspended=!suspend;
             ColorPlaybackPause::cancelActive("clips_mode_rejected");m_playbackHold.reset();return false;
         }
         // A rejected Lightbox entry must not be followed by a controls click.
-        if(!suspend && m_mode->isChecked() && !m_controls->isChecked()) m_controls->click();
+        if(!suspend && m_mode->isChecked() && m_controls && !m_controls->isChecked()) m_controls->click();
+        if(!alive) return false;
         m_busy=false;
         if(!suspend) { apply(); schedule(); }
         finishPlaybackChange();

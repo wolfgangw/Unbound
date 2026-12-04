@@ -44,7 +44,7 @@ public:
     bool updating() const { return m_changing; }
     QAbstractButton *button() const { return m_button; }
     void setExpanded(bool expanded) {
-        QScopedValueRollback<bool> guard(m_changing,true);
+        ChangeGuard guard(this);
         m_reclaimed=!expanded;
         restoreRegions();
         m_intent.end();
@@ -55,6 +55,14 @@ public:
         else measure();
     }
 private:
+    struct ChangeGuard {
+        QPointer<MediaMetadataSpace> owner;
+        bool previous=false;
+        explicit ChangeGuard(MediaMetadataSpace *target) : owner(target), previous(target->m_changing) {
+            target->m_changing=true;
+        }
+        ~ChangeGuard() { if(owner) owner->m_changing=previous; }
+    };
     struct Region {
         QPointer<QWidget> widget;
         QRect closed, open;
@@ -99,9 +107,10 @@ private:
     void closeForResize() {
         // Leave the already reclaimed bounds in place. Resolve can now allocate
         // the page normally for every intermediate size, even during a long hold.
-        QScopedValueRollback<bool> guard(m_changing,true);
+        ChangeGuard guard(this);
         restoreRegions(false);
-        if(m_button->isChecked()) m_button->click();
+        if(m_button && m_button->isChecked()) m_button->click();
+        if(!guard.owner) return;
         m_intent.end();
     }
     void measure() {
@@ -109,19 +118,20 @@ private:
         if(m_slot->parentWidget()->height()<=0) {
             // While Media is compacted to chrome height, Resolve can decline
             // reopening Metadata. Keep clip delivery active without toggling off.
-            QScopedValueRollback<bool> guard(m_changing,true);
+            ChangeGuard guard(this);
             m_intent.begin(m_button,false);
             if(!m_button->isChecked()) m_button->click();
+            if(!guard.owner) return;
             if(!available() || !m_button->isChecked()) m_intent.end();
             else if(m_slot && !m_slot->isHidden()) m_slot->hide();
             return;
         }
-        QScopedValueRollback<bool> guard(m_changing,true);
+        ChangeGuard guard(this);
         MediaStorageSpace::NativeAllocation allocation(m_slot);
         restoreRegions();
         m_intent.end();
         if(m_button->isChecked()) m_button->click();
-        if(!available() || m_button->isChecked()) return;
+        if(!guard.owner || !available() || m_button->isChecked()) return;
         m_intent.begin(m_button);
         m_parent=m_slot->parentWidget();
         m_rows=MediaRowSpace::forSlot(m_slot);
@@ -132,17 +142,24 @@ private:
             if(!w->isWindow()) m_regions.append({w,nativeBounds(w),{},w->isHidden(),true});
         // Opening the selector for data briefly reinstates the dock allocation.
         // Keep that intermediate layout out of the page's paint on release.
-        const QPointer<QWidget> surface=m_parent;
-        const bool paint=surface->updatesEnabled();
-        if(paint) surface->setUpdatesEnabled(false);
+        struct PaintGuard {
+            QPointer<QWidget> surface;
+            bool restore=false;
+            ~PaintGuard() { if(restore && surface) surface->setUpdatesEnabled(true); }
+        } paintGuard{m_parent,m_parent->updatesEnabled()};
+        if(paintGuard.restore) m_parent->setUpdatesEnabled(false);
         m_button->click();
+        if(!guard.owner) return;
         if(layout) layout->activate();
         for(auto &r:m_regions) if(auto w=r.widget.data()) {
             r.open=nativeBounds(w);
             r.openHidden=w->isHidden();
         }
         applyClosed();
-        if(paint && surface) surface->setUpdatesEnabled(true);
+        if(paintGuard.restore && paintGuard.surface) {
+            paintGuard.surface->setUpdatesEnabled(true);
+            paintGuard.restore=false;
+        }
         for(const auto &r:m_regions) if(r.widget) r.widget->installEventFilter(this);
         if(m_parent && m_parent!=m_page && m_parent!=m_main) m_parent->installEventFilter(this);
     }
@@ -210,10 +227,11 @@ private:
         }
         if(m_changing || !m_reclaimed || (object==m_main && object!=m_page && object!=m_parent)) return false;
         if(object==m_page && event->type()==QEvent::Hide) {
-            QScopedValueRollback<bool> guard(m_changing,true);
+            ChangeGuard guard(this);
             restoreRegions();
             if(m_button && NativeToggleState::temporary(m_button) && m_button->isChecked()
                 && !QCoreApplication::closingDown()) m_button->click();
+            if(!guard.owner) return false;
             m_intent.end();
         } else switch(event->type()) {
         case QEvent::Move: case QEvent::Resize: case QEvent::ShowToParent:

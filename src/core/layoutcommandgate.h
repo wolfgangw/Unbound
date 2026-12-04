@@ -66,7 +66,8 @@ public:
         const auto result=operation();
         if(!alive)return result;
         running=false;
-        if(!changed && !(pending && pending()))finish();else quiet.start();
+        if(!changed && !(pending && pending()))finish();
+        else { if(!deadline.isActive())deadline.start(); quiet.start(); }
         return result;
     }
 };
