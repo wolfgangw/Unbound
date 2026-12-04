@@ -41,26 +41,24 @@ public:
     std::function<void()> normalPlacementRestored;
     void attach(QWidget *window, QStackedWidget *stack=nullptr, bool scanChildren=true)
     {
-        if (m_window == window && m_stack) return;
-        if (window && m_window == window) {
-            m_stack=stack ? stack : window->findChild<QStackedWidget *>(QStringLiteral("widgetStack_Panel"));
-            if (m_stack) connect(m_stack,&QStackedWidget::currentChanged,this,[this] {
-                cancelNormalRestore(); flush(); scheduleRefresh();
-            });
-            refresh();
-            return;
-        }
+        if (window && !stack && scanChildren)
+            stack=window->findChild<QStackedWidget *>(QStringLiteral("widgetStack_Panel"));
+        if (m_window==window && m_stack==stack) return;
         flush();
-        for (auto marker:m_dualScreenMarkers) if (marker) marker->removeEventFilter(this);
-        m_dualScreenMarkers.clear();
-        if (m_window) m_window->removeEventFilter(this);
         if (m_stack) disconnect(m_stack,nullptr,this,nullptr);
-        m_window=window; m_stack=nullptr; m_page.clear(); m_last.clear();
         cancelNormalRestore();
-        if (!window) return;
-        m_stack=stack ? stack : window->findChild<QStackedWidget *>(QStringLiteral("widgetStack_Panel"));
-        window->installEventFilter(this);
-        if (scanChildren) for (auto child:window->findChildren<QWidget *>()) observeWidget(child);
+        m_page.clear(); m_last.clear(); m_compactNormal.clear(); m_expandedHeight=0;
+        if (m_window!=window) {
+            for (auto marker:m_dualScreenMarkers) if (marker) marker->removeEventFilter(this);
+            m_dualScreenMarkers.clear();
+            if (m_window) m_window->removeEventFilter(this);
+            m_window=window;
+            if (window) {
+                window->installEventFilter(this);
+                if (scanChildren) for (auto child:window->findChildren<QWidget *>()) observeWidget(child);
+            }
+        }
+        m_stack=stack;
         if (m_stack) connect(m_stack,&QStackedWidget::currentChanged,this,[this] {
             // Save the last outgoing placement before the incoming page's
             // layout constraints can resize the main window.

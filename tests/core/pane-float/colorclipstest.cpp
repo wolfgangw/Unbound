@@ -159,6 +159,17 @@ static void testColorDividerGestures() {
         "Destroying an active Color divider handle left repaint frozen");
     start=handle->mapToGlobal(QPoint(3,30));send(handle,QEvent::MouseButtonPress,start);adapter.stop();settle();
     require(main.updatesEnabled() && page.updatesEnabled() && host.updatesEnabled() && !handle->pressed,"Docking with queued gesture left repaint frozen");
+    QPointer<Unbound::ColorClipsAdapter> returning=new Unbound::ColorClipsAdapter(&page,&main);
+    require(returning->start(&host),"Could not start Clips for the page-return test");
+    settle();
+    page.hide(); mode.setChecked(false); settle();
+    QMetaObject::Connection reentry=QObject::connect(&mode,&QPushButton::clicked,&page,[&](bool on) {
+        require(on,"Expected native Lightbox entry on Color page return");
+        QObject::disconnect(reentry);
+        delete returning.data();
+    });
+    page.show(); settle();
+    require(!returning && !mode.isChecked(),"Page return failed to finish native teardown inside the Lightbox click");
     std::puts("PASS: Color native divider deferred input, all three widths, repaint cleanup, app/page interruption and docking");
 }
 void testColorClips() {

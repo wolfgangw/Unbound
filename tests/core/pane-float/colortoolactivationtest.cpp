@@ -55,7 +55,7 @@ void testTrayPresentation() {
     auto primaries=slot("colorWheelsTab",neighbor);
     auto wheels=addButton("btnColorWheels",primaries);
     Unbound::ColorToolTray tray(&page,[&](const QString &name){return slotsByName.value(name);},
-        [&](const QString &name)->QWidget * { return name=="qualTab" ? &host : nullptr; },{},&page);
+        [&](const QString &name)->QWidget * { return name=="qualTab" ? &host : nullptr; },[&]{return &page;},&page);
     auto qualifierBody=new Picker;
     (new QVBoxLayout(&host))->addWidget(qualifierBody);
     page.show(); host.show(); LayoutTest::settle();
@@ -129,6 +129,22 @@ void testTrayPresentation() {
     page.hide(); LayoutTest::settle();
     require(holder->layout()==inner && !tray.owns(qual) && rgb->layout()==adjacentLayout,
         "Page hide failed to restore native ownership");
+    page.show(); LayoutTest::settle();
+    QPointer<QVBoxLayout> borrowed=new QVBoxLayout(primaries);
+    QPointer<QPushButton> nativeButton=new QPushButton;
+    borrowed->addWidget(nativeButton);
+    wheels->click(); tray.activate(qual,qualifier);
+    require(!primaries->layout(),"Expected a borrowed Primaries palette");
+    QPointer<QWidget> surface=nativeButton->parentWidget();
+    QPointer<Unbound::PrimariesPickerActivation> picker;
+    for (auto child:surface->children())
+        if (auto activation=dynamic_cast<Unbound::PrimariesPickerActivation *>(child)) picker=activation;
+    require(picker,"Borrowed Primaries palette lacked its picker activation");
+    auto replacement=new QVBoxLayout(primaries);
+    tray.prepareTransfer(primaries);
+    require(!picker && borrowed && nativeButton && surface && surface->parentWidget()==primaries &&
+        primaries->layout()==replacement && surface->layout()==borrowed && borrowed->indexOf(nativeButton)>=0,
+        "Returning a borrowed palette damaged native controls or retained the temporary picker");
 }
 
 }

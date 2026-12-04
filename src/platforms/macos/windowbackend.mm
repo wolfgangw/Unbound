@@ -442,11 +442,14 @@ void MainWindowSnap::setWindow(QWidget *window)
 // Pin levels are temporary application-local presentation state. Retain native
 // windows until their original level is restored, including native recreation.
 class CocoaGroupLevels {
+public:
+    using Levels = QList<QPair<QPointer<QWidget>,NSInteger>>;
+private:
     struct Entry { QPointer<QWidget> widget; NSWindow *window; NSInteger original; };
     QList<Entry> m_entries;
     QList<id> m_observers;
     bool m_applying=false, m_hasPending=false;
-    QList<QPair<QWidget *,NSInteger>> m_pending;
+    Levels m_pending;
 public:
     explicit CocoaGroupLevels(std::function<void(bool)> changed) {
         for(NSString *name in @[NSApplicationWillResignActiveNotification,
@@ -463,7 +466,7 @@ public:
         for(id observer:m_observers) [NSNotificationCenter.defaultCenter removeObserver:observer];
         apply({});
     }
-    void apply(const QList<QPair<QWidget *,NSInteger>> &desired) {
+    void apply(const Levels &desired) {
         // Changing NSWindow.level can synchronously re-enter via AppKit/Qt
         // callbacks. Serialize updates and remove before releasing each window.
         if(m_applying) { m_pending=desired; m_hasPending=true; return; }
@@ -474,7 +477,7 @@ public:
                 const auto entry=m_entries[i];
                 bool keep=false;
                 for(const auto &item:current)
-                    if(entry.widget==item.first && nativeWindow(item.first)==entry.window) { keep=true; break; }
+                    if(item.first && entry.widget==item.first && nativeWindow(item.first)==entry.window) { keep=true; break; }
                 if(!keep) {
                     m_entries.removeAt(i);
                     entry.window.level=entry.original;
@@ -484,6 +487,7 @@ public:
             if(!m_hasPending) {
                 for(const auto &item:current) {
                     if(m_hasPending) break;
+                    if(!item.first) continue;
                     if(auto window=nativeWindow(item.first)) {
                         bool known=false;
                         for(const auto &entry:m_entries) if(entry.window==window) {known=true;break;}
@@ -523,7 +527,7 @@ void WindowGroupActivation::refreshLevels() {
     m_updatingLevels=true;
     for(int i=m_levelBlockers.size()-1;i>=0;--i)
         if(!m_levelBlockers[i] || !m_levelBlockers[i]->isVisible()) m_levelBlockers.removeAt(i);
-    QList<QPair<QWidget *,NSInteger>> desired;
+    CocoaGroupLevels::Levels desired;
     bool ownsKey=false;
     if(m_levelBlockers.isEmpty() && NSApp.active && NSApp.keyWindow && stackingAllowed())
         for(auto widget:QApplication::topLevelWidgets())

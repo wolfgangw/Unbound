@@ -24,6 +24,7 @@ class ColorToolTray final : public QObject {
     struct Presentation {
         QPointer<QWidget> anchor, slot, holder, surface;
         QPointer<QLayout> layout;
+        QPointer<PrimariesPickerActivation> picker;
         bool showedShell = false;
     };
 public:
@@ -307,12 +308,13 @@ private:
         if (showShell) { slot->show(); anchor->raise(); }
         surface->setGeometry(bounds(anchor));
         surface->show(); surface->raise();
-        if (tool->objectName=="colorWheelsTab" && m_viewer) new PrimariesPickerActivation(surface,m_viewer);
+        QPointer<PrimariesPickerActivation> picker;
+        if (tool->objectName=="colorWheelsTab" && m_viewer) picker=new PrimariesPickerActivation(surface,m_viewer);
         const QPointer<ColorToolTray> self(this);
         auto lostSlot=[self] { if (self) self->scheduleCleanup(); };
         connect(slot,&QObject::destroyed,surface,lostSlot);
         connect(anchor,&QObject::destroyed,surface,lostSlot);
-        m_presentations.append({anchor,slot,holder,surface,layout,showShell});
+        m_presentations.append({anchor,slot,holder,surface,layout,picker,showShell});
         rebuildWatched();
     }
     void rebuildWatched() {
@@ -345,8 +347,7 @@ private:
         if (p.layout && p.surface->layout()==p.layout && p.holder) {
             // Never destroy Resolve's controls if it replaced the holder layout.
             if (p.holder->layout()) {
-                for (auto picker:p.surface->findChildren<PrimariesPickerActivation *>(QString(),Qt::FindDirectChildrenOnly))
-                    delete picker;
+                delete p.picker.data();
                 p.surface->setParent(p.holder); return;
             }
             p.holder->setLayout(p.layout);

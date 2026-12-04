@@ -249,17 +249,21 @@ private:
     }
     QWidget *panePage(QWidget *pane) const {return Unbound::panePageContext(pane,m_window);}
     QStackedWidget *pageStack() const {
-        if(!m_pageStack && m_window) m_pageStack=m_window->findChild<QStackedWidget *>("widgetStack_Panel");
-        return m_pageStack;
+        if(!m_window) return nullptr;
+        if(m_pageStack && m_window->isAncestorOf(m_pageStack)) return m_pageStack;
+        return m_window->findChild<QStackedWidget *>("widgetStack_Panel");
     }
     QString currentPage() const {
         if(!m_window) return {};
         if(auto stack=pageStack())
             if(auto page=stack->currentWidget()) return page->objectName();
         // Some supported fixtures/early native layouts have no page stack yet.
-        for(auto page:m_pages) if(page && page->isVisible()
+        const auto visiblePage=[this](QWidget *page) {
+            return page && page->isVisible() && (m_window->isAncestorOf(page) || Unbound::auxiliaryPanePage(page));
+        };
+        for(auto page:m_pages) if(visiblePage(page)
             && Catalogue::pageForRoot(page->objectName())==page->objectName()) return page->objectName();
-        for(auto page:m_pages) if(page && page->isVisible()) {
+        for(auto page:m_pages) if(visiblePage(page)) {
             const auto key=Catalogue::pageForRoot(page->objectName());
             if(!key.isEmpty()) return key;
         }
@@ -586,7 +590,7 @@ private:
         const auto name=widget->objectName();
         if (name==QLatin1String("widgetStack_Panel")) {
             auto stack=qobject_cast<QStackedWidget *>(widget);
-            if (stack && m_pageStack!=stack) {
+            if (stack && m_pageStack!=stack && m_window->isAncestorOf(stack)) {
                 m_pageStack=stack;
                 m_mainPlacement.attach(m_window,stack,false); m_pageFocus.attach(m_window,stack);
                 m_pageTransition.attach(m_window,stack);
@@ -1214,7 +1218,7 @@ private:
     QPointer<QAbstractButton> m_deferredLightbox;
     Unbound::LayoutRestorePolicy::PlaybackHold m_colorPlayback;
     QPointer<QWidget> m_window;
-    mutable QPointer<QStackedWidget> m_pageStack;
+    QPointer<QStackedWidget> m_pageStack;
     QPointer<EditViewers> m_viewers;
     QMap<QString,QPointer<Unbound::PageScopes>> m_scopes;
     QPointer<Unbound::ColorToolTray> m_colorTray;

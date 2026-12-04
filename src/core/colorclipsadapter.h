@@ -225,7 +225,11 @@ class ColorClipsAdapter final : public QObject {
             else {
                 if(m_enabled && !m_suspended && m_returning && m_page && m_page->isVisible() && m_mode) {
                     m_returning=false; m_busy=true;
-                    if(!m_mode->isChecked()) m_mode->click();
+                    if(!m_mode->isChecked()) {
+                        const QPointer<ColorClipsAdapter> alive(this);
+                        m_mode->click();
+                        if(!alive) return;
+                    }
                     m_busy=false;
                 }
                 apply();

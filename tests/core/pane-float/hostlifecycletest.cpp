@@ -132,6 +132,31 @@ static void testMediaRows() {
     std::puts("PASS: empty Media rows transfer their measured space in either direction and restore the native split");
 }
 
+static void testReplacementPageStack() {
+    using LayoutTest::require;
+    QTemporaryDir dir;
+    Unbound::PaneSettings settings(dir.filePath("main.json"));
+    QWidget main;
+    auto layout=new QVBoxLayout(&main);
+    QStackedWidget outgoing, incoming;
+    layout->addWidget(&outgoing);
+    auto edit=new QWidget; edit->setObjectName("WStackPage_Conform");
+    outgoing.addWidget(edit);
+    auto media=new QWidget; media->setObjectName("WStackPage_Browse");
+    incoming.addWidget(media);
+    main.show(); LayoutTest::settle();
+    Unbound::MainWindowPlacement placement(settings);
+    placement.attach(&main,&outgoing,false);
+    outgoing.hide(); outgoing.setParent(nullptr);
+    layout->addWidget(&incoming); incoming.show();
+    placement.attach(&main,&incoming,false);
+    placement.flush();
+    require(placement.canCompactMedia() && !settings.geometry("MainWindow/WStackPage_Browse").isEmpty(),
+        "Main window placement ignored the replacement Media page stack while the old stack survived");
+    require(!settings.geometry("MainWindow/WStackPage_Conform").isEmpty(),
+        "Replacing the page stack discarded the outgoing page placement");
+}
+
 static void testEmptyMediaWindow() {
     using LayoutTest::require;
     QWidget main;
@@ -590,6 +615,7 @@ void testHostLifecycle() {
     using namespace Unbound;
     using LayoutTest::require;
     testMediaRows();
+    testReplacementPageStack();
     testEmptyMediaWindow();
     for(bool retained:{false,true}) {
         QWidget page; page.setObjectName("WStackPage_Color");

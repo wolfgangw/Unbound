@@ -105,7 +105,7 @@ try {
         $validationLimitations = @($coverResults | Where-Object { $_ -like 'KNOWN LIMITATION:*' } | ForEach-Object { '{0}' -f $_ })
         Invoke-UnboundNativeTest (Join-Path $build 'Release\UnboundLayoutTests.exe') @('--feedback-only')
         # Keep each native process inside the watchdog as fixture coverage grows.
-        Invoke-UnboundNativeTest (Join-Path $build 'Release\UnboundLayoutTests.exe') @('--core-components-only')
+        Invoke-UnboundNativeTest (Join-Path $build 'Release\UnboundLayoutTests.exe') @('--core-components-only') -TimeoutSeconds 90
         Invoke-UnboundNativeTest (Join-Path $build 'Release\UnboundLayoutTests.exe') @('--page-scopes-only')
         Invoke-UnboundNativeTest (Join-Path $build 'Release\UnboundLayoutTests.exe') @('--window-group-only')
         Invoke-UnboundNativeTest (Join-Path $build 'Release\UnboundLayoutTests.exe') @('--layout-menu-only')

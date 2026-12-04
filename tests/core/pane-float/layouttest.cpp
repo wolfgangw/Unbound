@@ -2,6 +2,7 @@
 #include "pagelayoutmenu.h"
 #include "panedecoration.h"
 #include "controller.h"
+#include "gridreferenceevent.h"
 #include "layoutreadiness.h"
 #include <QFile>
 #include <QApplication>
@@ -761,6 +762,20 @@ int main(int argc,char **argv) {
         }
         QTimer::singleShot(45000,&app,&QCoreApplication::quit); return app.exec();
     }
+    // Grid references are a synchronous current-page query, so they also
+    // exercise the interval before the next queued discovery pass.
+    require(!GridReferenceEvent::request().isEmpty(),"Expected other-page references for the active layout");
+    stack->setParent(nullptr);
+    stack->show();
+    require(GridReferenceEvent::request().isEmpty(),"A detached visible stack still supplied the current page");
+    QStackedWidget replacement(&main);
+    replacement.setObjectName("widgetStack_Panel");
+    replacement.addWidget(media);
+    replacement.show();
+    require(!GridReferenceEvent::request().isEmpty(),"Could not resolve the replacement stack before indexing");
+    replacement.removeWidget(media);
+    stack->addWidget(media);
+    mainLayout->addWidget(stack);
     QTimer::singleShot(0,&app,&QCoreApplication::quit);
     return app.exec();
 }
