@@ -119,10 +119,11 @@ struct PaneDescriptor {
     }
     bool requireNativeHeader() const { return page==Page::Media || page==Page::Fairlight || (header==Header::ClipsGutter || header==Header::ColorViewer || header==Header::ColorControl); }
     bool serializeInitialization() const {
-        // Edit's two right-sidebar selectors can deselect each other while
-        // their native initialization is queued. Detach one before opening next.
+        // Right-sidebar selectors can deselect each other while their native
+        // initialization is queued. Detach one before opening the next.
         return page==Page::Color || page==Page::Fairlight
-            || ((page==Page::Edit || page==Page::Media) && (header==Header::Inspector || header==Header::Metadata));
+            || (page==Page::Edit && (header==Header::Inspector || header==Header::Metadata))
+            || (page==Page::Media && (header==Header::Inspector || header==Header::Metadata || header==Header::MediaAudio));
     }
 };
 inline const QVector<PaneDescriptor> &panes() {

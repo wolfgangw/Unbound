@@ -47,6 +47,11 @@ public:
             if(change.widget==w && matchesHeight(bounds,change.applied)) return vertical(bounds,change.native);
         return bounds;
     }
+    QRect displayedBounds(QWidget *w,QRect native) const {
+        for(const auto &change:m_changes)
+            if(change.widget==w && matchesHeight(native,change.native)) return vertical(native,change.applied);
+        return native;
+    }
     void restore() {
         for(const auto &change:m_changes) if(auto w=change.widget.data(); w && w->parentWidget()==m_regions) {
             const auto native=nativeBounds(w,w->geometry());

@@ -64,9 +64,17 @@ private:
         return m_page && m_page->isVisible() && m_slot && m_slot->parentWidget()
             && m_button && m_button->isVisible() && m_button->isEnabled();
     }
+    MediaRowSpace *rows() const {
+        return m_rows ? m_rows.data() : MediaRowSpace::forSlot(m_slot);
+    }
     QRect nativeBounds(QWidget *w) const {
         const auto bounds=w->geometry();
-        return m_rows ? m_rows->nativeBounds(w,bounds) : bounds;
+        auto r=rows();
+        return r ? r->nativeBounds(w,bounds) : bounds;
+    }
+    QRect displayedBounds(QWidget *w,QRect bounds) const {
+        auto r=rows();
+        return r ? r->displayedBounds(w,bounds) : bounds;
     }
     void restoreRegions(bool restoreBounds=true) {
         if(m_regions.isEmpty() && !m_parent) return;
@@ -79,7 +87,10 @@ private:
         for(const auto &r:regions) if(auto w=r.widget.data()) {
             w->removeEventFilter(this);
             if(!restoreBounds || w->parentWidget()!=m_parent) continue;
-            if(!r.openHidden && nativeBounds(w)==r.closed && r.open!=r.closed) w->setGeometry(r.open);
+            if(!r.openHidden && nativeBounds(w)==r.closed && r.open!=r.closed) {
+                const auto target=displayedBounds(w,r.open);
+                if(w->geometry()!=target) w->setGeometry(target);
+            }
             if(r.openHidden!=r.closedHidden && w->isHidden()==r.closedHidden) w->setVisible(!r.openHidden);
         }
         if(m_parent && m_parent!=m_page && m_parent!=m_main) m_parent->removeEventFilter(this);
@@ -95,6 +106,16 @@ private:
     }
     void measure() {
         if(!available()) return;
+        if(m_slot->parentWidget()->height()<=0) {
+            // While Media is compacted to chrome height, Resolve can decline
+            // reopening Metadata. Keep clip delivery active without toggling off.
+            QScopedValueRollback<bool> guard(m_changing,true);
+            m_intent.begin(m_button,false);
+            if(!m_button->isChecked()) m_button->click();
+            if(!available() || !m_button->isChecked()) m_intent.end();
+            else if(m_slot && !m_slot->isHidden()) m_slot->hide();
+            return;
+        }
         QScopedValueRollback<bool> guard(m_changing,true);
         MediaStorageSpace::NativeAllocation allocation(m_slot);
         restoreRegions();
@@ -133,7 +154,8 @@ private:
         for(const auto &r:m_regions) if(auto w=r.widget.data()) {
             if(w->parentWidget()!=m_parent) continue;
             if(r.closedHidden!=r.openHidden && w->isHidden()!=r.closedHidden) w->setVisible(!r.closedHidden);
-            if(!layout && !r.closedHidden && r.closed!=r.open && nativeBounds(w)!=r.closed) w->setGeometry(r.closed);
+            const auto target=displayedBounds(w,r.closed);
+            if(!layout && !r.closedHidden && r.closed!=r.open && w->geometry()!=target) w->setGeometry(target);
         }
         if(layout) layout->activate();
     }
@@ -143,15 +165,27 @@ private:
         QTimer::singleShot(0,this,[this] {
             m_queued=false;
             if(m_resizing || !m_reclaimed || !available()) return;
+            if(m_slot->parentWidget()->height()<=0) {
+                if(m_button->isChecked() && NativeToggleState::temporary(m_button)) {
+                    if(!m_slot->isHidden()) {
+                        QScopedValueRollback<bool> guard(m_changing,true);
+                        m_slot->hide();
+                    }
+                    return;
+                }
+                measure();
+                return;
+            }
             // Ignore our own deferred layout notifications and changes to hidden
             // siblings. A native reallocation is measured once per event turn.
             if(m_parent==m_slot->parentWidget() && m_parent->size()==m_parentSize && m_button->isChecked()) {
                 bool newLayout=false, alreadyClosed=true;
                 auto storage=MediaStorageSpace::forSlot(m_slot);
+                auto rowSpace=rows();
                 for(const auto &r:m_regions) if(auto w=r.widget.data()) {
                     const bool hidden=storage ? storage->nativeHidden(w) : w->isHidden();
                     auto bounds=storage ? storage->nativeBounds(w) : w->geometry();
-                    if(m_rows) bounds=m_rows->nativeBounds(w,bounds);
+                    if(rowSpace) bounds=rowSpace->nativeBounds(w,bounds);
                     const bool managed=m_parent->layout()!=nullptr;
                     const bool closed=hidden==r.closedHidden && (hidden || managed || bounds==r.closed);
                     const bool open=hidden==r.openHidden && (hidden || managed || bounds==r.open);

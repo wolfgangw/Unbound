@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QShortcutEvent>
 #include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -146,15 +147,23 @@ static void testEmptyMediaWindow() {
     auto layout=new QVBoxLayout(media);
     auto bar=new QWidget; bar->setObjectName("frameMediaTopBarLeft");
     auto selector=new QToolButton; selector->setObjectName("btnMediaToggleCloneToolVisibility");
-    (new QHBoxLayout(bar))->addWidget(selector); layout->addWidget(bar);
+    auto checkableSelector=new QToolButton; checkableSelector->setObjectName("btnMediaToggleInspectorVisibility");
+    checkableSelector->setCheckable(true);
+    auto barLayout=new QHBoxLayout(bar);
+    barLayout->addWidget(selector); barLayout->addWidget(checkableSelector); layout->addWidget(bar);
     auto regions=new QWidget; layout->addWidget(regions,1);
     QWidget viewer(regions),pool(regions),capture(regions),metadata(regions);
     metadata.setObjectName("frameMediaPageMetadataWidget");
     auto metadataSelector=new QToolButton(bar);
     metadataSelector->setObjectName("btnMediaToggleMetadataVisibility");
-    bar->layout()->addWidget(metadataSelector);
+    metadataSelector->setCheckable(true);
+    barLayout->addWidget(metadataSelector);
     viewer.setObjectName("frameMediaPageVideoPlayers"); pool.setObjectName("frameMediaPageMediaPool");
     capture.hide();
+    // Connect Resolve's native click handler before MediaWorkspaceHeight attaches.
+    QObject::connect(checkableSelector,&QToolButton::clicked,&capture,[&] {
+        if(checkableSelector->isChecked() && regions->height()>0) capture.show();
+    });
     main.setMinimumHeight(520); main.resize(800,650); main.show(); LayoutTest::settle();
     const auto full=main.size();
     const int compact=full.height()-regions->height();
@@ -178,6 +187,34 @@ static void testEmptyMediaWindow() {
         "Empty Media workspace failed to release desktop height");
     metadataSelector->click();
     require(main.height()==compact,"A floating sidebar's selector expanded the workspace during measurement");
+    metadataSelector->setChecked(false);
+    // Programmatic click (menu/shortcut without pressed()) must expand before native clicked().
+    checkableSelector->click(); LayoutTest::settle();
+    require(main.size()==full && capture.isVisible() && savedHeight==0,
+        "Programmatic Media selector click failed to expand workspace before native clicked()");
+    capture.hide(); checkableSelector->setChecked(false); LayoutTest::settle();
+    require(main.height()==compact,"Closing the programmatically opened panel failed to re-compact main");
+    // Programmatic setChecked(true) expands synchronously and re-compacts if no panel shows.
+    checkableSelector->setChecked(true);
+    require(main.height()==full.height(),"Programmatic Media selector toggle did not expand synchronously");
+    LayoutTest::settle();
+    require(main.height()==compact,"Unused programmatic Media toggle left empty workspace expanded");
+    checkableSelector->setChecked(false);
+    // A Qt shortcut on a docked selector expands before QAbstractButton handles it;
+    // an unconsumed shortcut re-compacts, while an animated shortcut click opens the panel.
+    checkableSelector->setShortcut(QKeySequence(Qt::Key_I));
+    QShortcutEvent shortcutEvent(QKeySequence(Qt::Key_J),99999);
+    QCoreApplication::sendEvent(checkableSelector,&shortcutEvent);
+    require(main.height()==full.height(),"Shortcut on a docked Media selector did not expand the workspace");
+    LayoutTest::settle();
+    require(main.height()==compact,"Unconsumed shortcut event left empty Media workspace expanded");
+    checkableSelector->animateClick(10);
+    QElapsedTimer shortcutWait; shortcutWait.start();
+    while(!capture.isVisible() && shortcutWait.elapsed()<500) LayoutTest::settle();
+    require(main.size()==full && capture.isVisible() && savedHeight==0,
+        "Animated shortcut activation failed to keep the Media workspace expanded until clicked()");
+    capture.hide(); checkableSelector->setChecked(false); LayoutTest::settle();
+    require(main.height()==compact,"Closing the shortcut-opened panel failed to re-compact main");
     selector->click(); LayoutTest::settle();
     require(main.size()==full && main.minimumHeight()==520 && stack->sizePolicy()==originalPolicy && savedHeight==0,
         "Opening a native Media panel failed to restore the workspace and its constraints");
@@ -647,8 +684,13 @@ void testAuxiliaryPageContext() {
         QToolButton demand(&mediaPage);
         demand.setCheckable(true);
         int selectionChanges=0;
+        bool declineZeroHeight=false;
         QObject::connect(&demand,&QToolButton::toggled,&regions,[&] { ++selectionChanges; });
         auto arrange=[&] {
+            if(declineZeroHeight && regions.height()<=0 && demand.isChecked()) {
+                demand.setChecked(false);
+                return;
+            }
             const int right=demand.isChecked()?170:0;
             viewer.setGeometry(0,0,regions.width()-right,200);
             slot.setGeometry(viewer.width(),0,right,200);
@@ -672,6 +714,16 @@ void testAuxiliaryPageContext() {
             regions.resize(800,200); arrange(); LayoutTest::settle();
             require(demand.isChecked() && slot.isHidden() && viewer.width()==800,
                 "Native resize reintroduced the empty Metadata column");
+            // Compacting Media to zero height must preserve Metadata delivery without toggling off/on.
+            const int beforeCompact=selectionChanges;
+            declineZeroHeight=true;
+            regions.resize(800,0); LayoutTest::settle();
+            require(demand.isChecked() && slot.isHidden() && selectionChanges==beforeCompact,
+                "Compacting Media to zero height toggled or lost Metadata delivery");
+            regions.resize(800,200); arrange(); LayoutTest::settle();
+            require(demand.isChecked() && slot.isHidden() && viewer.width()==800 && selectionChanges==beforeCompact,
+                "Expanding Media from zero height toggled Metadata or failed to reclaim its column");
+            declineZeroHeight=false;
             const int beforeDrag=selectionChanges;
             MainWindowResizeEvent::notify(&mediaPage,true);
             for(int width:{840,900,800}) {
@@ -694,6 +746,42 @@ void testAuxiliaryPageContext() {
             require(slot.isVisible() && viewer.width()==630 && NativeToggleState::checked(&demand),
                 "Explicit reveal did not restore native Metadata allocation");
         }
+    }
+    // Reapplying reclaimed Metadata bounds must preserve active MediaRowSpace
+    // vertical expansion without a one-turn bounce back to native row height.
+    {
+        QWidget mediaPage;
+        QWidget regions(&mediaPage), viewer(&regions), pool(&regions), divider(&regions), slot(&regions);
+        divider.setObjectName("row_Splitter");
+        QToolButton demand(&mediaPage);
+        demand.setCheckable(true);
+        auto arrange=[&] {
+            const int right=demand.isChecked()?170:0;
+            const int width=regions.width()-right;
+            viewer.setGeometry(0,0,width,400);
+            pool.setGeometry(0,401,width,199);
+            divider.setGeometry(0,398,width,6);
+            slot.setGeometry(width,0,right,600);
+            slot.setVisible(demand.isChecked());
+        };
+        QObject::connect(&demand,&QToolButton::toggled,&regions,arrange);
+        regions.resize(800,600); mediaPage.show(); demand.setChecked(true); arrange();
+        MediaRowSpace rows(&regions);
+        MediaMetadataSpace allocation(&slot,&mediaPage,&demand);
+        allocation.setExpanded(false);
+        rows.reconcile([&](QWidget *w){ return w==&pool; });
+        require(viewer.geometry()==QRect(0,0,800,600) && !regions.rect().intersects(pool.geometry()) && slot.isHidden(),
+            "MediaRowSpace and MediaMetadataSpace did not combine cleanly");
+        // Resolve reasserts the open layout; MediaMetadataSpace must restore the
+        // row-expanded height directly without waiting for another MediaRowSpace turn.
+        arrange();
+        LayoutTest::settle();
+        require(viewer.geometry()==QRect(0,0,800,600) && !regions.rect().intersects(pool.geometry()) && slot.isHidden(),
+            "MediaMetadataSpace bounced viewer height back to its un-expanded row allocation");
+        // Revealing Metadata keeps the row-expanded height while returning the sidebar width.
+        allocation.setExpanded(true);
+        require(viewer.geometry()==QRect(0,0,630,600) && slot.isVisible(),
+            "Revealing Metadata dropped the active MediaRowSpace height");
     }
     const QString metadataKey="Media/frameMediaPageMetadataWidget";
     PaneSettings seed;

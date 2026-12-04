@@ -65,5 +65,9 @@ void testPaneCatalogue() {
         && PaneCatalogue::find("m_pWidgetGallery")->toggleNames()==QStringList{"btnColorToggleGallery","btnColorToggleGalleryInDSM"}
         && PaneCatalogue::find("frameAudioPanelGroupsContainer")->toggleNames()==QStringList{"btnAudioPanelGroupsInSSM","btnAudioPanelGroupsInDSM"},
         "Native selector variants changed");
+    require(PaneCatalogue::find("frameMediaPageAudioWidgets")->serializeInitialization()
+        && PaneCatalogue::find("frameMediaPageInspector")->serializeInitialization()
+        && PaneCatalogue::find("frameMediaPageMetadataWidget")->serializeInitialization(),
+        "Media right-sidebar panels must serialize lazy native initialization");
     std::puts("PASS: shared pane identities, selector uniqueness, persistence roundtrip and legacy key compatibility");
 }

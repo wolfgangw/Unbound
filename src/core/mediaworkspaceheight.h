@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QScopedValueRollback>
 #include <QSet>
+#include <QShortcutEvent>
 #include <QStackedWidget>
 #include <QTimer>
 #include <functional>
@@ -34,22 +35,29 @@ public:
         const auto bar=b->parentWidget()->objectName();
         if((bar!="frameMediaTopBarLeft" && bar!="frameMediaTopBarRight") || m_selectors.contains(b)) return;
         m_selectors.insert(b);
+        b->installEventFilter(this);
         connect(b,&QObject::destroyed,this,[this,b]{ m_selectors.remove(b); });
         // Resolve can decline the toggle before showing the panel if its
         // allocation is zero. Restore the workspace before native clicked().
         connect(b,&QAbstractButton::pressed,this,[this,b] {
-            if(!m_expandedHeight || b->isChecked() || !m_regions) return;
-            // Metadata briefly toggles its selector to measure sidebar space.
-            // A floating panel's selector cannot add docked workspace content.
-            for(auto slot:m_regions->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) {
-                const auto pane=PaneCatalogue::find(slot->objectName(),m_page->objectName());
-                if(pane && pane->toggleNames().contains(b->objectName()) && floating && floating(slot)) return;
-            }
+            if(!m_expandedHeight || b->isChecked() || floatingSelector(b)) return;
             m_pressed=b;
             expand();
         });
         connect(b,&QAbstractButton::released,this,[this,b] {
             if(m_pressed==b) { m_pressed=nullptr; schedule(); }
+        });
+        // Menu actions and keyboard shortcuts can activate a docked selector
+        // without emitting pressed(). Expand synchronously before native layout.
+        connect(b,&QAbstractButton::toggled,this,[this,b](bool on) {
+            if(!on || !m_expandedHeight || m_changing || floatingSelector(b)) return;
+            expand();
+            schedule();
+        });
+        connect(b,&QAbstractButton::clicked,this,[this,b] {
+            if(!m_expandedHeight || m_changing || (b->isCheckable() && !b->isChecked()) || floatingSelector(b)) return;
+            expand();
+            schedule();
         });
     }
 
@@ -80,6 +88,16 @@ public:
         if(expandedHeightChanged) expandedHeightChanged(0);
     }
 private:
+    bool floatingSelector(QAbstractButton *b) const {
+        if(!b || !m_regions || !m_page) return false;
+        // Metadata briefly toggles its selector to measure sidebar space.
+        // A floating panel's selector cannot add docked workspace content.
+        for(auto slot:m_regions->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) {
+            const auto pane=PaneCatalogue::find(slot->objectName(),m_page->objectName());
+            if(pane && pane->toggleNames().contains(b->objectName()) && floating && floating(slot)) return true;
+        }
+        return false;
+    }
     bool emptyWorkspace() {
         bool viewer=false,pool=false,occupied=false;
         m_hasFloating=false;
@@ -96,6 +114,7 @@ private:
     }
     void reconcile() {
         if(!m_regions || !m_stack || !m_page || !m_main || m_changing || (m_pressed && m_pressed->isDown())) return;
+        m_pressed=nullptr;
         if(m_stack->currentWidget()!=m_page || !m_regions->isVisible()) {
             expand(); return;
         }
@@ -138,6 +157,15 @@ private:
     bool eventFilter(QObject *object,QEvent *event) override {
         if(m_changing) return false;
         const auto type=event->type();
+        if(auto button=qobject_cast<QAbstractButton *>(object); button && m_selectors.contains(button)) {
+            if(type==QEvent::Shortcut && m_expandedHeight && button->isEnabled() && !button->isChecked()
+                && !static_cast<QShortcutEvent *>(event)->isAmbiguous() && !floatingSelector(button)) {
+                m_pressed=button;
+                expand();
+                schedule();
+            }
+            return false;
+        }
         if(object==m_page && type==QEvent::Hide) {
             expand();
             schedule();
